@@ -220,7 +220,9 @@ func (a *App) state(c *gin.Context) {
 	videos := []Video{}
 	hidden := map[string]bool{}
 	for _, j := range a.jobs {
-		jobs = append(jobs, j)
+		view := *j
+		view.OriginalPermissions = nil
+		jobs = append(jobs, &view)
 		if j.Status == "replaced" {
 			hidden[j.Source.ID] = true
 			hidden[j.FinalID] = true

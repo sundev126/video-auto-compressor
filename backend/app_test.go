@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func must(t *testing.T, e error) {
@@ -174,6 +177,74 @@ func TestCleanupExpiredOutputBackup(t *testing.T) {
 	a.cleanupExpiredBackups(time.Unix(j.Expires, 0))
 	if j.Backup != "" || exists(backup) || !j.Result.valid(a.out) || !matches(a.media, j.FinalPath, j.FinalID) {
 		t.Fatal("only the expired original backup should be removed")
+	}
+}
+func TestReplaceAndRestorePermissions(t *testing.T) {
+	a := fixture(t)
+	j := ready(t, a, "mov")
+	uid, gid := os.Geteuid(), os.Getegid()
+	if uid == 0 {
+		uid, gid = 12345, 23456
+		must(t, os.Chown(j.Source.Path, uid, gid))
+	}
+	must(t, os.Chmod(j.Source.Path, 0640))
+	// Linux POSIX ACL xattr, with a named user and a group mask.
+	acl := []byte{
+		2, 0, 0, 0,
+		1, 0, 6, 0, 255, 255, 255, 255,
+		2, 0, 4, 0, 52, 18, 0, 0,
+		4, 0, 0, 0, 255, 255, 255, 255,
+		16, 0, 4, 0, 255, 255, 255, 255,
+		32, 0, 0, 0, 255, 255, 255, 255,
+	}
+	if e := unix.Setxattr(j.Source.Path, "system.posix_acl_access", acl, 0); errors.Is(e, unix.ENOTSUP) {
+		t.Skip("test filesystem does not support POSIX ACLs")
+	} else {
+		must(t, e)
+	}
+	checkPermissions := func(path string) {
+		t.Helper()
+		f, e := openRegularFile(path)
+		must(t, e)
+		defer f.Close()
+		got, e := readPermissions(f)
+		must(t, e)
+		want := filePermissions{UID: uid, GID: gid, Mode: 0640, ACL: map[string][]byte{"system.posix_acl_access": acl}}
+		if !got.equal(want) {
+			t.Fatalf("%s: permissions = %+v, want %+v", path, got, want)
+		}
+	}
+	must(t, a.prepare(j, false))
+	a.swap(*j, false)
+	if j.Status != "replaced" {
+		t.Fatal(j.Status, j.Log)
+	}
+	checkPermissions(j.FinalPath)
+	reopened, e := openApp(a.media, a.out, a.data)
+	must(t, e)
+	defer reopened.db.Close()
+	j = reopened.jobs[j.ID]
+	must(t, reopened.prepare(j, true))
+	reopened.swap(*j, true)
+	if j.Status != "restored" {
+		t.Fatal(j.Status, j.Log)
+	}
+	checkPermissions(j.Source.Path)
+}
+func TestRestoreRefusesUnwritableACL(t *testing.T) {
+	a := fixture(t)
+	j := ready(t, a, "mov")
+	must(t, a.prepare(j, false))
+	a.swap(*j, false)
+	if j.Status != "replaced" {
+		t.Fatal(j.Status, j.Log)
+	}
+	j.OriginalPermissions.ACL = map[string][]byte{"system.posix_acl_access": {1}}
+	must(t, a.prepare(j, true))
+	a.swap(*j, true)
+	if j.Status != "replaced" || !a.backupOK(*j) || !matches(a.media, j.FinalPath, j.FinalID) ||
+		exists(j.Source.Path) || !strings.Contains(j.Log, "无法保留原片权限") {
+		t.Fatal(j.Status, j.Log)
 	}
 }
 func TestRefuseUnsafeChanges(t *testing.T) {

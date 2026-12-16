@@ -23,6 +23,7 @@ type Job struct {
 	Percent, Speed                                                               float64
 	SourceHash                                                                   string
 	BackupID, RestoreID                                                          string
+	OriginalPermissions                                                          *filePermissions `json:",omitempty"`
 	OutputRemoved                                                                bool
 	cancel                                                                       context.CancelFunc
 }

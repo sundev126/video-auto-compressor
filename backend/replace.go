@@ -39,8 +39,11 @@ func checksumContext(ctx context.Context, path string) (string, error) {
 		return "", e
 	}
 	defer f.Close()
+	return checksumOpen(ctx, f)
+}
+func checksumOpen(ctx context.Context, f *os.File) (string, error) {
 	h := sha256.New()
-	_, e = io.Copy(h, cancelReader{ctx, f})
+	_, e := io.Copy(h, cancelReader{ctx, f})
 	return fmt.Sprintf("%x", h.Sum(nil)), e
 }
 func stage(src, dst string, mode os.FileMode) error {
@@ -144,6 +147,7 @@ func (a *App) prepare(j *Job, restore bool) error {
 		}
 		j.Backup = backupPath
 		j.BackupID, j.FinalID = "", ""
+		j.OriginalPermissions = nil
 		j.Expires = time.Now().AddDate(0, 0, a.cfg.BackupDays).Unix()
 		j.Status = "replacing"
 		j.FinalPath = dest
@@ -189,15 +193,24 @@ func (a *App) swap(j Job, restore bool) {
 	a.notify()
 }
 func (a *App) install(j Job) error {
-	info, e := os.Stat(j.Source.Path)
+	source, e := openRegularFile(j.Source.Path)
 	if e != nil {
 		return e
 	}
-	sourceSum, e := checksum(j.Source.Path)
+	defer source.Close()
+	info, e := source.Stat()
+	if e != nil {
+		return e
+	}
+	permissions, e := readPermissions(source)
+	if e != nil {
+		return fmt.Errorf("无法读取原片权限：%w", e)
+	}
+	sourceSum, e := checksumOpen(context.Background(), source)
 	if e != nil || sourceSum != j.SourceHash {
 		return errors.New("原片内容已变更，已取消替换")
 	}
-	if e = stage(j.Result.Path, j.Temp, info.Mode()); e != nil {
+	if e = stage(j.Result.Path, j.Temp, 0600); e != nil {
 		return e
 	}
 	backupStage := a.backupStage(j)
@@ -211,11 +224,10 @@ func (a *App) install(j Job) error {
 	if e != nil || backupSum != j.SourceHash {
 		return errors.New("原片备份校验失败")
 	}
-	sum, e := checksum(j.Temp)
-	if e != nil || sum != j.Checksum || !j.Result.valid(a.out) || !j.Source.valid(a.media) {
+	if !j.Result.valid(a.out) || !j.Source.valid(a.media) {
 		return errors.New("复制校验失败或文件已变更")
 	}
-	tmp, e := os.Stat(j.Temp)
+	tmp, e := verifyMediaStage(j.Temp, j.Checksum, &permissions)
 	if e != nil {
 		return e
 	}
@@ -230,6 +242,7 @@ func (a *App) install(j Job) error {
 	p.FinalID = identity(j.FinalPath, tmp)
 	j.BackupID = identity(j.Backup, backupInfo)
 	p.BackupID = j.BackupID
+	p.OriginalPermissions = &permissions
 	e = a.save(p.ID, p)
 	a.Unlock()
 	if e != nil {
@@ -247,6 +260,11 @@ func (a *App) install(j Job) error {
 	if !a.backupOK(j) || !j.Source.valid(a.media) {
 		return errors.New("备份校验失败")
 	}
+	current, e := readPermissions(source)
+	currentInfo, statErr := os.Lstat(j.Source.Path)
+	if e != nil || statErr != nil || !os.SameFile(info, currentInfo) || !permissions.equal(current) {
+		return errors.New("原片权限已变更，已取消替换")
+	}
 	return j.publish(j.Source.Path, j.FinalPath)
 }
 func (a *App) restoreFromOutput(j Job) error {
@@ -257,16 +275,19 @@ func (a *App) restoreFromOutput(j Job) error {
 	if e != nil {
 		return e
 	}
-	if e = stageFile(j.Backup, j.Temp, info.Mode(), info.ModTime()); e != nil {
+	mode := info.Mode()
+	if j.OriginalPermissions != nil {
+		mode = 0600
+	}
+	if e = stageFile(j.Backup, j.Temp, mode, info.ModTime()); e != nil {
 		return e
 	}
-	sum, e := checksum(j.Temp)
 	finalSum, finalErr := checksum(j.FinalPath)
-	if e != nil || finalErr != nil || sum != j.SourceHash || finalSum != j.Checksum ||
+	if finalErr != nil || finalSum != j.Checksum ||
 		!a.backupOK(j) || !matches(a.media, j.FinalPath, j.FinalID) {
 		return errors.New("备份或当前文件内容已变更，已取消恢复")
 	}
-	tmp, e := os.Stat(j.Temp)
+	tmp, e := verifyMediaStage(j.Temp, j.SourceHash, j.OriginalPermissions)
 	if e != nil {
 		return e
 	}
@@ -280,6 +301,25 @@ func (a *App) restoreFromOutput(j Job) error {
 	}
 	return j.publish(j.FinalPath, j.Source.Path)
 }
+
+func verifyMediaStage(path, digest string, permissions *filePermissions) (os.FileInfo, error) {
+	f, e := openRegularFile(path)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	sum, e := checksumOpen(context.Background(), f)
+	if e != nil || sum != digest {
+		return nil, errors.New("暂存文件校验失败")
+	}
+	if permissions != nil {
+		if e = permissions.apply(f); e != nil {
+			return nil, fmt.Errorf("无法保留原片权限，已取消操作：%w", e)
+		}
+	}
+	return f.Stat()
+}
+
 func (j Job) publish(from, to string) error {
 	if e := moveNew(from, j.parkedPath()); e != nil {
 		return e
@@ -359,6 +399,7 @@ func (a *App) reconcileOutputSwap(j *Job) error {
 		}
 	}
 	j.Backup, j.BackupID, j.RestoreID = "", "", ""
+	j.OriginalPermissions = nil
 	if restore {
 		j.Status = "restored"
 	} else {
@@ -448,6 +489,7 @@ func (a *App) cleanupExpiredBackups(now time.Time) {
 		}
 		if os.Remove(j.Backup) == nil {
 			j.Backup, j.BackupID = "", ""
+			j.OriginalPermissions = nil
 			a.save(j.ID, j)
 			a.notify()
 		}

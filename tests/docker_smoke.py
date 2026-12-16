@@ -33,7 +33,11 @@ def check_identity(uid, gid, groups, *args):
         # Some Docker runtimes also list the primary GID in supplementary groups.
         extra = [int(g) for g in status["Groups"].split() if int(g) != gid]
         assert sorted(extra) == sorted(groups), extra
-        assert int(status["CapEff"], 16) == 0, status
+        if uid == 0:
+            assert status["NoNewPrivs"].strip() == "1", status
+            assert int(status["CapEff"], 16) & 1, status  # CAP_CHOWN
+        else:
+            assert int(status["CapEff"], 16) == 0, status
     finally:
         docker("rm", "-f", container)
 
@@ -41,6 +45,7 @@ def check_identity(uid, gid, groups, *args):
 def check_entrypoint():
     image = "video-auto-compressor:local"
     check_identity(1000, 1000, [], image)
+    check_identity(0, 0, [], "-e", "PUID=0", "-e", "PGID=0", image)
     check_identity(1234, 2345, [3456], "--user", "1234:2345", "--group-add", "3456", image)
     # Use the container's private pseudo-terminal as a character device, without a GPU.
     check_identity(1001, 2001, [105, 106], "-t", "-e", "PUID=1001", "-e", "PGID=2001",
@@ -54,7 +59,7 @@ def check_entrypoint():
         chgrp 107 /dev/dri/renderD131
         exec /usr/local/bin/vac-entrypoint
     """)
-    for invalid in ("PUID=0", "PGID=abc", "PUID=4294967295"):
+    for invalid in ("PUID=0", "PGID=0", "PGID=abc", "PUID=4294967295"):
         result = subprocess.run(["docker", "run", "--rm", "--pull=never", "-e", invalid, image],
                                 capture_output=True, text=True, timeout=10)
         assert result.returncode == 1 and "PUID and PGID" in result.stderr, result

@@ -6,17 +6,17 @@
 
 ## GitHub 自动发布
 
-推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v0.1.0` 形式的 Git 标签会发布 `v0.1.0` 和 `0.1.0` 两个镜像标签，并创建对应的 GitHub Release。
+推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v0.2.0` 形式的 Git 标签会发布 `v0.2.0` 和 `0.2.0` 两个镜像标签，并创建对应的 GitHub Release。
 
 工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`。仓库需要允许 Actions 写入 Packages 和发布 Release。如果已存在同名包，请检查该包是否授权当前仓库写入。用户能否直接拉取镜像取决于包的可见性。
 
-## 从 [v0.1.0 Release](https://github.com/sundev126/video-auto-compressor/releases/tag/v0.1.0) 部署
+## 从 [v0.2.0 Release](https://github.com/sundev126/video-auto-compressor/releases/tag/v0.2.0) 部署
 
-Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v0.1.0` 时，在独立目录中下载 `vac-v0.1.0-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
+Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v0.2.0` 时，在独立目录中下载 `vac-v0.2.0-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf vac-v0.1.0-compose.tar.gz
+tar -xzf vac-v0.2.0-compose.tar.gz
 mkdir -p config videos output
 cp -n .env.example .env
 ```
@@ -31,7 +31,7 @@ docker compose up -d --no-build --pull never
 docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --no-build --pull never
 ```
 
-直接在 Linux 运行时，根据架构下载 `vac-v0.1.0-linux-amd64.tar.gz` 或 `vac-v0.1.0-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
+直接在 Linux 运行时，根据架构下载 `vac-v0.2.0-linux-amd64.tar.gz` 或 `vac-v0.2.0-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
 
 ## 从源码构建并启动
 
@@ -63,8 +63,8 @@ docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --build
 
 **容器权限**
 
-- `PUID` 和 `PGID` 决定 VAC 访问文件时使用的账号和主组，均为正整数，默认各为 1000。请使用对挂载目录有相应权限的普通账号。镜像不会修改宿主机目录或设备权限。
-- 启动时入口脚本以 root 读取渲染组，再切换到普通账号运行 VAC。无需手填 `RENDER_GID` 或启用特权模式。启动后在「设置 → 硬件加速」检查 H.264 和 H.265 的试编码结果。
+- `PUID` 和 `PGID` 决定 VAC 访问文件时使用的账号和主组，默认各为 1000。管理不同 NAS 用户所拥有的文件时，可以把两项都设为 `0`，让 VAC 以 root 运行。VAC 无登录，所有能连到服务的用户都能执行替换和恢复等操作。使用 root 模式时，请只挂载需要管理的目录，并限制服务的访问范围。
+- 启动脚本自动读取渲染组，再按配置以普通账号或 root 启动 VAC。无需手填 `RENDER_GID` 或启用特权模式。启动后在「设置 → 硬件加速」检查 H.264 和 H.265 的试编码结果。
 - 自定义 Compose 配置请通过 `environment` 传入 `PUID` 和 `PGID`。若显式指定非 root 的 `user` 或 `--user`，进程会沿用 Docker 分配的用户和组，这时仍需自行授权设备。
 
 如构建环境无法访问默认 Go 模块代理，可在 `.env` 设置可信的 `GOPROXY`，或使用 Docker 的构建代理。首次构建需要下载依赖。
@@ -77,6 +77,7 @@ docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --build
 2. 在视频库选择文件，调整预设或每个视频的目标大小，检查预计体积，再开始压缩。任务页会显示实际编码器和进度。
 3. 在验收页检查画面、声音、音轨、字幕和大小。可下载检查，满意后手动替换。更换封装会改变扩展名。
 4. 手动替换后，新建的原片备份保存在 `/output/.vac-backup`。若将 `./output` 挂载到 `/output`，备份就在宿主机的 `./output/.vac-backup`。设置 → 历史与备份恢复会显示备份路径，可恢复原片或清理成片的输出副本。旧备份仍可按历史记录中的原路径恢复。备份默认保留 7 天。对重要文件请先做独立备份。
+5. VAC 在发布成片前复制并核对原片的 UID、GID、权限位和受支持的文件 ACL。容器权限不足或文件系统拒绝复制时，保留原片并在任务日志记录原因。新备份会记录原权限，恢复时重新应用。飞牛 Windows ACL 的实际行为请用目标 NAS 上的普通用户先验证一条视频。
 
 ## 本地开发与测试
 

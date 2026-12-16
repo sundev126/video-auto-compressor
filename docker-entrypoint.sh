@@ -10,13 +10,17 @@ uid=${PUID:-1000}
 gid=${PGID:-1000}
 for value in "$uid" "$gid"; do
     case "$value" in
-        ''|*[!0-9]*) echo "PUID and PGID must be positive numeric IDs" >&2; exit 1 ;;
+        ''|*[!0-9]*) echo "PUID and PGID must be numeric IDs" >&2; exit 1 ;;
     esac
-    if ! [ "$value" -gt 0 ] || ! [ "$value" -lt 4294967295 ]; then
-        echo "PUID and PGID must be in the range 1..4294967294" >&2
+    if ! [ "$value" -ge 0 ] || ! [ "$value" -lt 4294967295 ]; then
+        echo "PUID and PGID must be in the range 0..4294967294" >&2
         exit 1
     fi
 done
+if { [ "$uid" -eq 0 ] && [ "$gid" -ne 0 ]; } || { [ "$uid" -ne 0 ] && [ "$gid" -eq 0 ]; }; then
+    echo "PUID and PGID must both be 0 to run VAC as root" >&2
+    exit 1
+fi
 
 groups=
 add_group() {
