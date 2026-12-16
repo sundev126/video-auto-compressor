@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 286" fill="none">
+<defs>
+ <linearGradient id="b" x2=".95" y2="1"><stop stop-color="#84beff"/><stop offset=".5" stop-color="#4085ff"/><stop offset="1" stop-color="#1850e6"/></linearGradient>
+ <linearGradient id="c" x2=".25" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#c7dfff"/></linearGradient>
+ <linearGradient id="d" x2=".25" y2="1"><stop stop-color="#74f4d8"/><stop offset="1" stop-color="#06bda6"/></linearGradient>
+ <filter id="s" x="-50%" y="-50%" width="200%" height="220%"><feDropShadow dx="0" dy="14" stdDeviation="13" flood-color="#1656d6" flood-opacity=".22"/></filter>
+ <path id="star" d="M0 -13Q1 -1 12 0Q1 1 0 13Q-1 1 -12 0Q-1 -1 0 -13" fill="#4685ff"/>
+</defs>
+<ellipse cx="199" cy="153" rx="174" ry="87" transform="rotate(-17 199 153)" stroke="#80b3ff" stroke-width="1.2" stroke-dasharray="5 6"/>
+<circle cx="351" cy="69" r="5" fill="#70a8ff"/><circle cx="42" cy="223" r="6" fill="#a5caff"/>
+<use href="#star" x="72" y="64"/><use href="#star" x="335" y="181"/>
+<g filter="url(#s)" transform="rotate(10 204 128)">
+ <rect x="102" y="50" width="206" height="149" rx="23" fill="#9fbfff"/>
+ <rect x="102" y="44" width="206" height="149" rx="23" fill="url(#c)" stroke="white" stroke-width="3"/>
+</g>
+<g transform="rotate(-9 190 145)" filter="url(#s)">
+ <rect x="79" y="78" width="220" height="151" rx="22" fill="#2055da"/>
+ <rect x="79" y="70" width="220" height="151" rx="22" fill="url(#b)" stroke="#accfff" stroke-width="2"/>
+ <path d="M98 88H281M98 203H281" stroke="#dcedff" stroke-width="9" stroke-dasharray="14 10"/>
+ <path d="M81 103H297M81 188H297" stroke="#e4f4ff" stroke-opacity=".29"/>
+ <path d="M167 120Q168 109 179 114L225 142Q233 148 225 154L179 180Q168 185 167 173Z" fill="#184ed9" opacity=".45"/>
+ <path d="M167 116Q168 105 179 110L225 138Q233 144 225 150L179 176Q168 181 167 169Z" fill="url(#c)" stroke="white" stroke-width="3"/>
+</g>
+<g transform="rotate(10 287 211)" filter="url(#s)">
+<rect x="251" y="176" width="72" height="72" rx="21" fill="url(#d)" stroke="#d4fff6" stroke-width="3"/>
+<path d="M306 193L294 205M294 194V205H305M268 231L280 219M280 230V219H269" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</g></svg>

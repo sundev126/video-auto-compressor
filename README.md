@@ -1,0 +1,89 @@
+# VAC 视频压缩管理
+
+手机优先的 Linux / NAS 视频压缩工具。自动发现超过阈值的视频，手动调参、压缩、验收和替换。支持 Intel QSV、Intel VAAPI 与 CPU。完整设计及限制见 [项目方案](docs/方案.md)。
+
+## GitHub 自动发布
+
+推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v1.2.3` 形式的 Git 标签会发布 `v1.2.3` 和 `1.2.3` 两个镜像标签，并创建对应的 GitHub Release。
+
+工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`。仓库需要允许 Actions 写入 Packages 和发布 Release。如果已存在同名包，请检查该包是否授权当前仓库写入。用户能否直接拉取镜像取决于包的可见性。
+
+## 从 Release 部署
+
+Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v1.2.3` 时，在独立目录中下载 `vac-v1.2.3-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf vac-v1.2.3-compose.tar.gz
+mkdir -p config videos output
+cp -n .env.example .env
+```
+
+编辑 `.env` 中的用户、用户组和目录，确认 `VAC_IMAGE` 指向该版本。升级已有部署时请手动更新原 `.env` 中的版本号。运行 `docker compose pull` 从 GHCR 拉取镜像，然后选择一种方式启动。
+
+```sh
+# CPU
+docker compose up -d --no-build --pull never
+
+# Intel GPU，先按下文配置 RENDER_GID
+docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --no-build --pull never
+```
+
+直接在 Linux 运行时，根据架构下载 `vac-v1.2.3-linux-amd64.tar.gz` 或 `vac-v1.2.3-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
+
+## 从源码构建并启动
+
+在项目根目录准备三个独立目录。下面使用当前用户创建目录，已有媒体库请直接在 `.env` 中填写绝对路径。
+
+```sh
+mkdir -p config videos output
+cp -n .env.example .env
+id -u
+id -g
+```
+
+将 `.env` 中的 `PUID` 和 `PGID` 改为实际有权限的用户与组。配置和输出目录需要可写，替换原片还需要源目录写权限。配置目录放在 NAS 本机磁盘。前端只使用容器内路径。
+
+**无 Intel GPU 或仅使用 CPU**
+
+```sh
+docker compose up -d --build
+```
+
+**使用 Intel GPU**
+
+检查有无渲染节点。将下列命令输出的数字填入 `.env` 的 `RENDER_GID`，使用两份 Compose 文件启动。
+
+```sh
+stat -c '%g' /dev/dri/renderD128
+docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --build
+```
+
+如构建环境无法访问默认 Go 模块代理，可在 `.env` 设置可信的 `GOPROXY`，或使用 Docker 的构建代理。首次构建需要下载依赖。
+
+在可信局域网打开 `http://NAS地址:8080` 并立即创建管理员密码。服务尚未初始化时可由首位访问者设置密码，请勿直接暴露到公网。若使用反向代理，请启用 HTTPS 并对 `/api/events` 关闭代理缓冲。
+
+## 首次使用
+
+1. 设置页检查 Intel 编码检测结果、监控及输出目录。默认查找大于 1000 MB 且已稳定 60 秒的视频。测试小样时可临时调低这两个值。
+2. 在视频库选择文件，调整预设或每个视频的目标大小，检查预计体积，再开始压缩。任务页会显示实际编码器和进度。
+3. 在验收页检查画面、声音、音轨、字幕和大小。可下载检查，满意后手动替换。更换封装会改变扩展名。
+4. 设置 → 历史与备份恢复中可恢复原片或清理输出副本。备份默认保留 7 天。对重要文件请先做独立备份。目录内的 `.vac-backup` 与临时文件由服务管理。
+
+## 本地开发与测试
+
+需要 Linux、Go 1.26.4 或更高兼容版本、Node.js 24、FFmpeg 和 FFprobe。先构建前端，再执行 Go 命令，防止内嵌静态文件在编译时变化。
+
+```sh
+(cd frontend && npm ci && npm run build)
+cd backend
+go test -race -tags nomsgpack ./...
+go vet -tags nomsgpack ./...
+VAC_MEDIA=../videos VAC_OUTPUT=../output VAC_DATA=../config VAC_ADDR=127.0.0.1:8080 go run -tags nomsgpack .
+```
+
+前端开发服务器可另开终端在 `frontend` 下运行 `npm run dev`，会代理到本机 8080 端口。只有安装了 FFmpeg 和 FFprobe 才会运行真实编码和扫描测试。
+
+## 容器集成测试
+
+在 Linux 主机上先用 `docker compose build` 构建本地镜像，再运行 `python3 tests/docker_smoke.py`。测试创建独立临时目录、临时容器和合成视频，通过 HTTP 验证 CPU 编码、视频分段请求、跨文件系统替换、清理副本及原片恢复，结束时移除测试容器。无需连接自己的媒体库。

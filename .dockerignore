@@ -1,0 +1,6 @@
+*
+!frontend
+!backend
+frontend/node_modules
+backend/public
+backend/vac

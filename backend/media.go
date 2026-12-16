@@ -1,0 +1,281 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/gin-gonic/gin"
+	"golang.org/x/sys/unix"
+)
+
+type Video struct {
+	AudioRates                          []int
+	ID, Path, Name, Codec, HDR          string
+	Size, Modified                      int64
+	Width, Height, Bitrate, Audio, Subs int
+	Duration                            float64
+}
+
+func free(p string) int64 {
+	var s unix.Statfs_t
+	if unix.Statfs(p, &s) != nil {
+		return -1
+	}
+	return int64(s.Bavail) * s.Bsize
+}
+func writable(p string) bool { return unix.Access(p, unix.W_OK) == nil }
+func identity(path string, info os.FileInfo) string {
+	return digest(fmt.Sprintf("%s/%d/%d", path, info.Size(), info.ModTime().UnixNano()))
+}
+func (v Video) valid(root string) bool {
+	info, e := os.Lstat(v.Path)
+	return e == nil && info.Mode().IsRegular() && safe(root, v.Path) && identity(v.Path, info) == v.ID
+}
+func probe(p string) (Video, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	raw, e := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-show_streams", "-show_format", "-of", "json", p).Output()
+	if e != nil {
+		return Video{}, fmt.Errorf("无法读取视频 %s：%w", p, e)
+	}
+	var meta struct {
+		Format  struct{ Duration string }
+		Streams []struct {
+			Codec_name, Codec_type, Bit_rate, Color_transfer string
+			Width, Height                                    int
+			Disposition                                      struct{ Attached_pic int }
+		}
+	}
+	if e = json.Unmarshal(raw, &meta); e != nil {
+		return Video{}, e
+	}
+	info, e := os.Stat(p)
+	if e != nil {
+		return Video{}, e
+	}
+	v := Video{ID: identity(p, info), Path: p, Name: info.Name(), Size: info.Size(), Modified: info.ModTime().Unix()}
+	v.Duration, _ = strconv.ParseFloat(meta.Format.Duration, 64)
+	for _, s := range meta.Streams {
+		switch s.Codec_type {
+		case "audio":
+			v.Audio++
+			rate, _ := strconv.Atoi(s.Bit_rate)
+			v.AudioRates = append(v.AudioRates, rate/1000)
+		case "subtitle":
+			v.Subs++
+		case "video":
+			if v.Width > 0 || s.Disposition.Attached_pic != 0 {
+				continue
+			}
+			v.Width, v.Height = s.Width, s.Height
+			v.Codec = strings.ToUpper(s.Codec_name)
+			if s.Color_transfer == "smpte2084" || s.Color_transfer == "arib-std-b67" {
+				v.HDR = s.Color_transfer
+			}
+			n, _ := strconv.Atoi(s.Bit_rate)
+			v.Bitrate = n / 1000
+		}
+	}
+	if v.Width == 0 || v.Duration <= 0 || math.IsInf(v.Duration, 0) || math.IsNaN(v.Duration) {
+		return Video{}, errors.New("无法识别视频时长或画面：" + p)
+	}
+	if v.Bitrate == 0 {
+		v.Bitrate = int(float64(v.Size) * 0.008 / v.Duration)
+	}
+	return v, nil
+}
+
+func (a *App) monitor(ctx context.Context) {
+	w, _ := fsnotify.NewWatcher()
+	if w != nil {
+		defer w.Close()
+		go a.listen(w)
+	}
+	var next time.Time
+	signal(a.scan)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.watch:
+			if w != nil {
+				for _, p := range w.WatchList() {
+					w.Remove(p)
+				}
+			}
+		case <-a.scan:
+		case <-time.After(time.Until(next)):
+		}
+		a.Lock()
+		cfg, prev := a.cfg, a.videos
+		a.scanning = true
+		a.notify()
+		a.Unlock()
+		upcoming := time.Now().Add(time.Duration(cfg.Interval) * time.Minute)
+		found := map[string]Video{}
+		issue := ""
+		outputInfo, _ := os.Stat(a.out)
+		for _, root := range cfg.Sources {
+			if !safe(a.media, root) || inside(a.out, root) {
+				issue = "目录不可访问：" + root
+				continue
+			}
+			err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+				if err != nil {
+					issue = err.Error()
+					return nil
+				}
+				if d.Type()&os.ModeSymlink != 0 {
+					return nil
+				}
+				if d.IsDir() {
+					if info, err := d.Info(); err == nil && outputInfo != nil && os.SameFile(info, outputInfo) {
+						return filepath.SkipDir
+					}
+					if p != root && (!cfg.Recursive || inside(a.out, p) || strings.HasPrefix(d.Name(), ".vac-")) {
+						return filepath.SkipDir
+					}
+					if cfg.Watch && w != nil {
+						if e := w.Add(p); e != nil {
+							issue = "监听异常，保留定时扫描：" + e.Error()
+						}
+					}
+					return nil
+				}
+				if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") || !strings.Contains(" .mp4 .mkv .avi .mov .m4v .wmv .flv .ts .m2ts .webm .mpeg .mpg ", " "+strings.ToLower(filepath.Ext(p))+" ") {
+					return nil
+				}
+				info, e := d.Info()
+				if e != nil || float64(info.Size()) <= cfg.Threshold*1e6 {
+					return nil
+				}
+				stable := info.ModTime().Add(time.Duration(cfg.Stable) * time.Second)
+				if time.Now().Before(stable) {
+					if stable.Before(upcoming) {
+						upcoming = stable
+					}
+					return nil
+				}
+				id := identity(p, info)
+				if v, ok := prev[id]; ok {
+					found[id] = v
+					return nil
+				}
+				if _, ok := found[id]; ok {
+					return nil
+				}
+				v, e := probe(p)
+				if e != nil {
+					issue = e.Error()
+					return nil
+				}
+				if v.ID == id && v.valid(a.media) {
+					found[id] = v
+				}
+				return nil
+			})
+			if err != nil {
+				issue = err.Error()
+			}
+		}
+		a.Lock()
+		if reflect.DeepEqual(a.cfg, cfg) {
+			a.videos = found
+			a.scanTime = time.Now().Unix()
+			a.issue = issue
+		}
+		a.scanning = false
+		a.notify()
+		a.Unlock()
+		next = upcoming
+	}
+}
+func (a *App) listen(w *fsnotify.Watcher) {
+	var timer <-chan time.Time
+	for {
+		select {
+		case _, ok := <-w.Events:
+			if !ok {
+				return
+			}
+			if timer == nil {
+				timer = time.After(time.Second)
+			}
+		case _, ok := <-w.Errors:
+			if !ok {
+				return
+			}
+			signal(a.scan)
+		case <-timer:
+			timer = nil
+			signal(a.scan)
+		}
+	}
+}
+
+var thumbs = make(chan struct{}, 2)
+var cacheMu sync.Mutex
+
+func (a *App) stream(c *gin.Context) {
+	id, kind := c.Param("id"), c.Param("kind")
+	a.Lock()
+	v, root := a.videos[id], a.media
+	if j := a.jobs[id]; j != nil {
+		v = j.Source
+		if kind == "result" {
+			v = j.Result
+			root = a.out
+		}
+	}
+	a.Unlock()
+	if v.ID == "" || !v.valid(root) {
+		c.Status(404)
+		return
+	}
+	if kind == "thumb" {
+		path := filepath.Join(a.data, v.ID+".jpg")
+		if _, err := os.Stat(path); err != nil {
+			select {
+			case thumbs <- struct{}{}:
+				defer func() { <-thumbs }()
+			case <-c.Request.Context().Done():
+				return
+			}
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+			defer cancel()
+			img, e := exec.CommandContext(ctx, "ffmpeg", "-loglevel", "error", "-ss", fmt.Sprint(math.Min(v.Duration/4, 10)), "-protocol_whitelist", "file,pipe", "-i", v.Path, "-threads", "1", "-vf", "scale=320:-2", "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "-").Output()
+			if e != nil || len(img) == 0 {
+				c.Status(404)
+				return
+			}
+			cacheMu.Lock()
+			e = os.WriteFile(path, img, 0600)
+			cacheMu.Unlock()
+			if e != nil {
+				c.Status(500)
+				return
+			}
+		}
+		c.Header("Cache-Control", "private,max-age=3600")
+		c.File(path)
+		return
+	}
+	if c.Query("download") == "1" {
+		c.FileAttachment(v.Path, v.Name)
+		return
+	}
+	http.ServeFile(c.Writer, c.Request, v.Path)
+}

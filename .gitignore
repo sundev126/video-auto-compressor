@@ -1,0 +1,10 @@
+.env
+/config/
+/videos/
+/output/
+frontend/node_modules/
+backend/public/*
+!backend/public/.keep
+backend/vac
+*.log
+/dist/
