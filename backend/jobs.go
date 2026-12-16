@@ -24,14 +24,29 @@ type Job struct {
 	SourceHash                                                                   string
 	BackupID, RestoreID                                                          string
 	OriginalPermissions                                                          *filePermissions `json:",omitempty"`
+	SourceDeletion                                                               bool             `json:",omitempty"`
 	OutputRemoved                                                                bool
 	cancel                                                                       context.CancelFunc
 }
 
 func (j Job) active() bool {
 	switch j.Status {
-	case "queued", "running", "checking", "replacing", "restoring", "interrupted":
+	case "queued", "running", "checking", "replacing", "restoring", "delete-queued", "deleting", "interrupted":
 		return true
+	}
+	return false
+}
+
+// The caller holds a.Lock.
+func (a *App) sourceBusy(v Video) bool {
+	for _, j := range a.jobs {
+		if j.active() && (j.Source.Path == v.Path || j.FinalPath == v.Path) {
+			return true
+		}
+		if (j.Status == "ready" && j.Source.ID == v.ID) ||
+			(j.Status == "replaced" && (j.Source.ID == v.ID || j.FinalID == v.ID)) {
+			return true
+		}
 	}
 	return false
 }
@@ -58,11 +73,9 @@ func (a *App) enqueue(c *gin.Context) {
 			fail(c, "文件已变更，请刷新")
 			return
 		}
-		for _, j := range a.jobs {
-			if j.Source.Path == v.Path && (j.active() || (j.Status == "ready" && j.Source.ID == v.ID)) {
-				fail(c, "已有任务或待验收结果")
-				return
-			}
+		if a.sourceBusy(v) {
+			fail(c, "已有任务或待验收结果")
+			return
 		}
 		rate, est, e := req.Options.calculate(v)
 		if e != nil {
@@ -107,6 +120,7 @@ func (a *App) persistBatch(batch []*Job) error {
 func (a *App) schedule() {
 	for range a.wake {
 		a.Lock()
+		a.startSourceDelete()
 		if !a.hardware.Testing {
 			running := 0
 			for _, j := range a.jobs {

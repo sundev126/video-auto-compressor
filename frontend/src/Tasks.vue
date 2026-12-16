@@ -9,7 +9,7 @@ const list = computed(() =>
   props.history
     ? s.jobs
     : all.value
-      ? s.jobs.filter((j) => ['failed', 'cancelled', 'interrupted'].includes(j.Status))
+      ? s.jobs.filter((j) => ['failed', 'delete-failed', 'cancelled', 'interrupted'].includes(j.Status))
       : s.active,
 )
 async function act(j: Job, action: string) {
@@ -40,12 +40,12 @@ async function act(j: Job, action: string) {
   <article v-for="j in list" :key="j.ID" class="card blockcard">
     <div class="flex justify-between gap-2 items-start">
       <h3 class="path">{{ j.Source.Name }}</h3>
-      <span class="badge" :class="{ error: ['failed', 'interrupted'].includes(j.Status) }">{{
+      <span class="badge" :class="{ error: ['failed', 'delete-failed', 'interrupted'].includes(j.Status) }">{{
         label[j.Status]
       }}</span>
     </div>
     <p>{{ new Date(j.Created).toLocaleString('zh-CN') }} · {{ size(j.Source.Size) }}</p>
-    <p>
+    <p v-if="!j.SourceDeletion">
       {{ j.Encoder ? engine(j.Encoder) + ' · ' + j.Encoder : j.Options.Codec.toUpperCase() }} ·
       {{ j.Rate }} kbps
     </p>
@@ -57,8 +57,9 @@ async function act(j: Job, action: string) {
       </p>
       <p>预计剩余 {{ duration(j.ETA) }}</p>
     </template>
-    <p v-if="j.Status === 'replaced'" class="path">
-      {{ j.FinalPath }} · {{ size(j.Result.Size) }}<br />{{
+    <p v-if="j.Status === 'replaced' || j.Status === 'source-deleted'" class="path">
+      <template v-if="j.SourceDeletion">{{ j.Source.Path }}</template>
+      <template v-else>{{ j.FinalPath }} · {{ size(j.Result.Size) }}</template><br />{{
         j.Backup ? '备份保留至 ' + new Date(j.Expires * 1000).toLocaleDateString() : '备份已清理'
       }}
       <template v-if="j.Backup"><br />原片备份 {{ j.Backup }}</template>
@@ -79,7 +80,12 @@ async function act(j: Job, action: string) {
       <button v-if="j.Status === 'replaced' && !j.OutputRemoved" class="link" @click="act(j, 'clean')">
         清理输出副本
       </button>
-      <button v-if="j.Status === 'replaced' && j.Backup" class="link" @click="act(j, 'restore')">
+      <button
+        v-if="['replaced', 'source-deleted'].includes(j.Status) && j.Backup"
+        class="link"
+        :disabled="s.busy || s.state?.readonly"
+        @click="act(j, 'restore')"
+      >
         恢复原片
       </button>
       <button v-if="j.Status === 'ready'" class="link" @click="s.navigate(2)">前往验收</button>

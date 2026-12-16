@@ -143,6 +143,29 @@ def check(container, root):
     assert hashlib.sha256(src.read_bytes()).digest() == before and not src.with_suffix(".mp4").exists()
     print("PASS: scan, CPU encode, preview range, cross-volume replacement, cleanup and recovery")
 
+    second = src.with_name("测试 2.mkv")
+    second.write_bytes(src.read_bytes())
+    request("scan", {})
+    videos = wait_until(lambda s: len(s["videos"]) == 2)["videos"]
+    request("videos/delete", {"IDs": [v["ID"] for v in videos], "Confirm": True})
+
+    def source_deletions(state):
+        return [job for job in state["jobs"] if job.get("SourceDeletion")]
+
+    state = wait_until(lambda s: sum(j["Status"] == "source-deleted" for j in source_deletions(s)) == 2)
+    deletions = source_deletions(state)
+    assert not src.exists() and not second.exists()
+    for job in deletions:
+        assert job["Backup"] == f"/output/.vac-backup/{job['ID']}.mkv"
+        assert docker("exec", container, "sha256sum", job["Backup"]).split()[0] == before.hex()
+        request("job/" + job["ID"] + "/restore", {"Confirm": True})
+    wait_until(lambda s: sum(j["Status"] == "restored" for j in source_deletions(s)) == 2)
+    for path in (src, second):
+        assert hashlib.sha256(path.read_bytes()).digest() == before
+    for job in deletions:
+        docker("exec", container, "test", "!", "-e", job["Backup"])
+    print("PASS: batch source deletion and original restoration across filesystems")
+
 
 if __name__ == "__main__":
     check_entrypoint()

@@ -8,10 +8,11 @@ import {
   FolderOpen,
   MoreHorizontal,
   Play,
+  Trash2,
   X,
 } from 'lucide-vue-next'
 import { Popup, PullRefresh } from 'vant'
-import { useStore, size, duration, defaults, estimate, change, type Video } from './store'
+import { useStore, ask, size, duration, defaults, estimate, change, type Video } from './store'
 import OptionsPanel from './OptionsPanel.vue'
 import LibraryPreview from './LibraryPreview.vue'
 const s = useStore()
@@ -65,6 +66,22 @@ async function refresh() {
 }
 async function toggleIgnore(v: Video) {
   if (await s.post('ignore/' + v.ID)) detail.value = undefined
+}
+async function deleteVideos(videos: Video[]) {
+  if (s.busy || data.value.readonly || !videos.length) return
+  const ids = videos.map((v) => v.ID)
+  const description = videos.length === 1 ? videos[0].Name : '选中的 ' + videos.length + ' 个视频'
+  if (!(await ask(
+    '删除视频并保留备份？',
+    '将从源目录移除 ' + description + '。原片会备份到 ' + data.value.out +
+      '/.vac-backup，保留 ' + data.value.config.BackupDays + ' 天。可在历史记录恢复。',
+    '删除并备份',
+  ))) return
+  if (await s.post('videos/delete', { IDs: ids, Confirm: true }, '已提交删除，请在历史记录查看进度')) {
+    selected.value = selected.value.filter((id) => !ids.includes(id))
+    detail.value = undefined
+    s.navigate(4)
+  }
 }
 </script>
 <template>
@@ -141,9 +158,15 @@ async function toggleIgnore(v: Video) {
       </article>
     </div>
   </PullRefresh>
-  <div v-if="chosen.length" class="bar">
-    <strong>已选 {{ chosen.length }} 个</strong><button class="link" @click="selected = []">清空</button
-    ><button class="primary ml-auto" @click="edit = true">配置压缩<ChevronRight /></button>
+  <div v-if="chosen.length" class="bar library-actions">
+    <div class="flex items-center gap-2">
+      <strong>已选 {{ chosen.length }} 个</strong>
+      <button class="link" @click="selected = []">清空</button>
+    </div>
+    <div class="flex items-center gap-2 ml-auto">
+      <button class="link error" :disabled="s.busy || data.readonly" @click="deleteVideos(chosen)">删除并备份</button>
+      <button class="primary" @click="edit = true">配置压缩<ChevronRight /></button>
+    </div>
   </div>
   <Popup v-model:show="filters" position="bottom" round closeable
     ><div class="panel">
@@ -198,6 +221,11 @@ async function toggleIgnore(v: Video) {
       >
         {{ data.ignored[detail.ID] ? '恢复显示' : '忽略此视频' }}
       </button>
+      <button
+        class="link error w-full mt-2"
+        :disabled="s.busy || data.readonly"
+        @click="deleteVideos([detail])"
+      ><Trash2 />{{ data.readonly ? '源目录只读' : '删除并备份' }}</button>
     </div></Popup
   >
   <LibraryPreview v-if="preview" :video="preview" @close="preview = undefined" />

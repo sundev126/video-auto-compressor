@@ -179,15 +179,8 @@ func TestCleanupExpiredOutputBackup(t *testing.T) {
 		t.Fatal("only the expired original backup should be removed")
 	}
 }
-func TestReplaceAndRestorePermissions(t *testing.T) {
-	a := fixture(t)
-	j := ready(t, a, "mov")
-	uid, gid := os.Geteuid(), os.Getegid()
-	if uid == 0 {
-		uid, gid = 12345, 23456
-		must(t, os.Chown(j.Source.Path, uid, gid))
-	}
-	must(t, os.Chmod(j.Source.Path, 0640))
+func setTestReadACL(t *testing.T, path string) []byte {
+	t.Helper()
 	// Linux POSIX ACL xattr, with a named user and a group mask.
 	acl := []byte{
 		2, 0, 0, 0,
@@ -197,11 +190,24 @@ func TestReplaceAndRestorePermissions(t *testing.T) {
 		16, 0, 4, 0, 255, 255, 255, 255,
 		32, 0, 0, 0, 255, 255, 255, 255,
 	}
-	if e := unix.Setxattr(j.Source.Path, "system.posix_acl_access", acl, 0); errors.Is(e, unix.ENOTSUP) {
+	if e := unix.Setxattr(path, "system.posix_acl_access", acl, 0); errors.Is(e, unix.ENOTSUP) {
 		t.Skip("test filesystem does not support POSIX ACLs")
 	} else {
 		must(t, e)
 	}
+	return acl
+}
+
+func TestReplaceAndRestorePermissions(t *testing.T) {
+	a := fixture(t)
+	j := ready(t, a, "mov")
+	uid, gid := os.Geteuid(), os.Getegid()
+	if uid == 0 {
+		uid, gid = 12345, 23456
+		must(t, os.Chown(j.Source.Path, uid, gid))
+	}
+	must(t, os.Chmod(j.Source.Path, 0640))
+	acl := setTestReadACL(t, j.Source.Path)
 	checkPermissions := func(path string) {
 		t.Helper()
 		f, e := openRegularFile(path)

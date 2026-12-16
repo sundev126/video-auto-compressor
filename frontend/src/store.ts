@@ -78,6 +78,7 @@ export interface Job {
   Backup: string
   Expires: number
   OutputRemoved: boolean
+  SourceDeletion?: boolean
   Rate: number
   Order: number
 }
@@ -130,6 +131,10 @@ export const label: Record<string, string> = {
   ready: '待验收',
   replacing: '正在替换',
   replaced: '已替换',
+  'delete-queued': '等待删除',
+  deleting: '正在备份并删除',
+  'source-deleted': '原片已删除',
+  'delete-failed': '删除失败',
   restoring: '正在恢复',
   restored: '已恢复',
   deleted: '结果已删除',
@@ -171,7 +176,7 @@ export const useStore = defineStore('vac', () => {
   const jobs = computed(() => state.value?.jobs ?? [])
   const active = computed(() =>
     jobs.value
-      .filter((j) => ['queued', 'running', 'checking', 'replacing', 'restoring'].includes(j.Status))
+      .filter((j) => ['queued', 'running', 'checking', 'replacing', 'restoring', 'delete-queued', 'deleting'].includes(j.Status))
       .sort((a, b) => Number(a.Status === 'queued') - Number(b.Status === 'queued') || a.Order - b.Order),
   )
   const review = computed(() => jobs.value.filter((j) => j.Status === 'ready'))

@@ -55,11 +55,14 @@ func stageFile(src, dst string, mode os.FileMode, modified time.Time) error {
 		return e
 	}
 	defer f.Close()
+	return stageReader(f, dst, mode, modified)
+}
+func stageReader(reader io.Reader, dst string, mode os.FileMode, modified time.Time) error {
 	tmp, e := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return e
 	}
-	_, e = io.Copy(tmp, f)
+	_, e = io.Copy(tmp, reader)
 	if e == nil {
 		e = tmp.Chmod(mode.Perm())
 	}
@@ -96,7 +99,45 @@ func syncDir(p string) error {
 	defer dir.Close()
 	return dir.Sync()
 }
+func (a *App) assignOutputBackup(j *Job) error {
+	backup := a.backupDir()
+	if e := os.Mkdir(backup, 0700); e != nil && !os.IsExist(e) {
+		return e
+	}
+	info, e := os.Stat(backup)
+	if e != nil || !info.IsDir() || !safe(a.out, backup) || !writable(backup) {
+		return errors.New("输出下的备份目录不可写或路径异常")
+	}
+	if n := free(backup); n >= 0 && n < j.Source.Size {
+		return errors.New("输出目录空间不足，无法备份原片")
+	}
+	path := filepath.Join(backup, j.ID+filepath.Ext(j.Source.Path))
+	if exists(path) || exists(a.backupStage(*j)) {
+		return errors.New("备份路径已存在，请检查输出目录")
+	}
+	j.Backup, j.BackupID = path, ""
+	j.OriginalPermissions = nil
+	j.Expires = time.Now().AddDate(0, 0, a.cfg.BackupDays).Unix()
+	return nil
+}
+
+func (a *App) publishBackup(j Job) error {
+	if e := moveNew(a.backupStage(j), j.Backup); e != nil {
+		return e
+	}
+	if e := syncDir(a.backupDir()); e != nil {
+		return e
+	}
+	return syncDir(a.out)
+}
+
 func (a *App) prepare(j *Job, restore bool) error {
+	if j.SourceDeletion {
+		if !restore {
+			return errors.New("删除记录只能恢复原片")
+		}
+		return a.prepareDeletedRestore(j)
+	}
 	before := *j
 	dir := filepath.Dir(j.Source.Path)
 	if !safe(a.media, dir) || !writable(dir) {
@@ -130,25 +171,10 @@ func (a *App) prepare(j *Job, restore bool) error {
 		if n := free(dir); n >= 0 && n < j.Result.Size {
 			return errors.New("源目录空间不足，无法安全复制")
 		}
-		backup := a.backupDir()
-		if e := os.Mkdir(backup, 0700); e != nil && !os.IsExist(e) {
+		if e := a.assignOutputBackup(j); e != nil {
 			return e
 		}
-		info, e := os.Stat(backup)
-		if e != nil || !info.IsDir() || !safe(a.out, backup) || !writable(backup) {
-			return errors.New("输出下的备份目录不可写或路径异常")
-		}
-		if n := free(backup); n >= 0 && n < j.Source.Size {
-			return errors.New("输出目录空间不足，无法备份原片")
-		}
-		backupPath := filepath.Join(backup, j.ID+filepath.Ext(j.Source.Path))
-		if exists(backupPath) || exists(a.backupStage(*j)) {
-			return errors.New("备份路径已存在，请检查输出目录")
-		}
-		j.Backup = backupPath
-		j.BackupID, j.FinalID = "", ""
-		j.OriginalPermissions = nil
-		j.Expires = time.Now().AddDate(0, 0, a.cfg.BackupDays).Unix()
+		j.FinalID = ""
 		j.Status = "replacing"
 		j.FinalPath = dest
 	}
@@ -165,7 +191,9 @@ func (a *App) prepare(j *Job, restore bool) error {
 }
 func (a *App) swap(j Job, restore bool) {
 	var e error
-	if restore && a.outputBackup(j) {
+	if restore && j.SourceDeletion {
+		e = a.restoreDeletedSource(j)
+	} else if restore && a.outputBackup(j) {
 		e = a.restoreFromOutput(j)
 	} else if restore {
 		sum, err := checksum(j.FinalPath)
@@ -181,6 +209,10 @@ func (a *App) swap(j Job, restore bool) {
 	} else {
 		e = a.install(j)
 	}
+	a.finishFileOperation(j, e)
+}
+
+func (a *App) finishFileOperation(j Job, e error) {
 	a.Lock()
 	defer a.Unlock()
 	p := a.jobs[j.ID]
@@ -190,6 +222,7 @@ func (a *App) swap(j Job, restore bool) {
 	a.reconcile(p)
 	a.save(j.ID, p)
 	signal(a.scan)
+	signal(a.wake)
 	a.notify()
 }
 func (a *App) install(j Job) error {
@@ -248,13 +281,7 @@ func (a *App) install(j Job) error {
 	if e != nil {
 		return e
 	}
-	if e = moveNew(backupStage, j.Backup); e != nil {
-		return e
-	}
-	if e = syncDir(a.backupDir()); e != nil {
-		return e
-	}
-	if e = syncDir(a.out); e != nil {
+	if e = a.publishBackup(j); e != nil {
 		return e
 	}
 	if !a.backupOK(j) || !j.Source.valid(a.media) {
@@ -268,6 +295,17 @@ func (a *App) install(j Job) error {
 	return j.publish(j.Source.Path, j.FinalPath)
 }
 func (a *App) restoreFromOutput(j Job) error {
+	if e := a.stageBackupForRestore(j); e != nil {
+		return e
+	}
+	finalSum, finalErr := checksum(j.FinalPath)
+	if finalErr != nil || finalSum != j.Checksum || !matches(a.media, j.FinalPath, j.FinalID) {
+		return errors.New("当前文件已变更，已取消恢复")
+	}
+	return j.publish(j.FinalPath, j.Source.Path)
+}
+
+func (a *App) stageBackupForRestore(j Job) error {
 	if !a.backupOK(j) {
 		return errors.New("原片备份已变更")
 	}
@@ -282,10 +320,8 @@ func (a *App) restoreFromOutput(j Job) error {
 	if e = stageFile(j.Backup, j.Temp, mode, info.ModTime()); e != nil {
 		return e
 	}
-	finalSum, finalErr := checksum(j.FinalPath)
-	if finalErr != nil || finalSum != j.Checksum ||
-		!a.backupOK(j) || !matches(a.media, j.FinalPath, j.FinalID) {
-		return errors.New("备份或当前文件内容已变更，已取消恢复")
+	if !a.backupOK(j) {
+		return errors.New("备份已变更，已取消恢复")
 	}
 	tmp, e := verifyMediaStage(j.Temp, j.SourceHash, j.OriginalPermissions)
 	if e != nil {
@@ -296,10 +332,7 @@ func (a *App) restoreFromOutput(j Job) error {
 	p.RestoreID = identity(j.Source.Path, tmp)
 	e = a.save(p.ID, p)
 	a.Unlock()
-	if e != nil {
-		return e
-	}
-	return j.publish(j.FinalPath, j.Source.Path)
+	return e
 }
 
 func verifyMediaStage(path, digest string, permissions *filePermissions) (os.FileInfo, error) {
@@ -409,6 +442,14 @@ func (a *App) reconcileOutputSwap(j *Job) error {
 }
 
 func (a *App) reconcile(j *Job) {
+	if j.SourceDeletion {
+		if e := a.reconcileSourceDeletion(j); e != nil {
+			j.Status = "interrupted"
+			j.Log += fmt.Sprintf("删除或恢复未完成，已保留现存文件：%v；请检查 %s、%s 和 %s\n",
+				e, j.Backup, j.Temp, j.parkedPath())
+		}
+		return
+	}
 	dir := filepath.Dir(j.Source.Path)
 	if !safe(a.media, dir) {
 		j.Status = "interrupted"
@@ -465,7 +506,7 @@ func (a *App) recoverJobs() {
 			}
 			j.Status = "failed"
 			j.Log += "服务中断，可重新开始"
-		case "replacing", "restoring":
+		case "replacing", "restoring", "deleting":
 			a.reconcile(j)
 		default:
 			continue
@@ -483,8 +524,12 @@ func (a *App) cleanupExpiredBackups(now time.Time) {
 	a.Lock()
 	defer a.Unlock()
 	for _, j := range a.jobs {
-		if j.Status != "replaced" || j.Backup == "" || now.Unix() < j.Expires ||
-			!a.backupOK(*j) || !matches(a.media, j.FinalPath, j.FinalID) {
+		if j.Backup == "" || now.Unix() < j.Expires {
+			continue
+		}
+		replaced := j.Status == "replaced" && matches(a.media, j.FinalPath, j.FinalID)
+		deleted := j.Status == "source-deleted" && safe(a.media, filepath.Dir(j.Source.Path)) && !exists(j.Source.Path)
+		if (!replaced && !deleted) || !a.backupOK(*j) {
 			continue
 		}
 		if os.Remove(j.Backup) == nil {

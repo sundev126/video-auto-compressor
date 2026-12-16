@@ -227,6 +227,11 @@ func (a *App) state(c *gin.Context) {
 			hidden[j.Source.ID] = true
 			hidden[j.FinalID] = true
 		}
+		if j.Status == "source-deleted" {
+			if v, present := a.videos[j.Source.ID]; present && !exists(v.Path) {
+				hidden[v.ID] = true
+			}
+		}
 		if j.active() || j.Status == "ready" {
 			hidden[j.Source.ID] = true
 		}
@@ -325,6 +330,7 @@ func (a *App) router() *gin.Engine {
 		c.Status(204)
 	})
 	g.POST("/jobs", a.enqueue)
+	g.POST("/videos/delete", a.enqueueSourceDelete)
 	g.POST("/job/:id/:action", a.action)
 	g.GET("/media/:id/:kind", a.stream)
 	assets, _ := fs.Sub(web, "public")
