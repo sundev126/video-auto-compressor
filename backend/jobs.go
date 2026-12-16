@@ -22,6 +22,7 @@ type Job struct {
 	Estimate, Bytes, Created, Order, Expires                                     int64
 	Percent, Speed                                                               float64
 	SourceHash                                                                   string
+	BackupID, RestoreID                                                          string
 	OutputRemoved                                                                bool
 	cancel                                                                       context.CancelFunc
 }

@@ -116,11 +116,17 @@ def check(container, root):
         assert response.status == 206 and len(response.read()) == 64
     path = "job/" + j["ID"]
     request(path + "/replace", {"Confirm": True, "AllowLarger": True})
-    wait_job("replaced")
+    j = wait_job("replaced")
+    backup = f"/output/.vac-backup/{j['ID']}.mkv"
+    assert j["Backup"] == backup
+    assert docker("exec", container, "sha256sum", backup).split()[0] == before.hex()
+    docker("exec", container, "test", "!", "-e", "/videos/.vac-backup")
     assert not src.exists() and src.with_suffix(".mp4").exists()
     request(path + "/clean", {"Confirm": True})
+    docker("exec", container, "test", "-f", backup)
     request(path + "/restore", {"Confirm": True})
     wait_job("restored")
+    docker("exec", container, "test", "!", "-e", backup)
     assert hashlib.sha256(src.read_bytes()).digest() == before and not src.with_suffix(".mp4").exists()
     print("PASS: scan, CPU encode, preview range, cross-volume replacement, cleanup and recovery")
 

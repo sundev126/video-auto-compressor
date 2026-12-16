@@ -6,17 +6,17 @@
 
 ## GitHub 自动发布
 
-推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v0.0.1` 形式的 Git 标签会发布 `v0.0.1` 和 `0.0.1` 两个镜像标签，并创建对应的 GitHub Release。
+推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v0.1.0` 形式的 Git 标签会发布 `v0.1.0` 和 `0.1.0` 两个镜像标签，并创建对应的 GitHub Release。
 
 工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`。仓库需要允许 Actions 写入 Packages 和发布 Release。如果已存在同名包，请检查该包是否授权当前仓库写入。用户能否直接拉取镜像取决于包的可见性。
 
-## 从 [v0.0.1 Release](https://github.com/sundev126/video-auto-compressor/releases/tag/v0.0.1) 部署
+## 从 [v0.1.0 Release](https://github.com/sundev126/video-auto-compressor/releases/tag/v0.1.0) 部署
 
-Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v0.0.1` 时，在独立目录中下载 `vac-v0.0.1-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
+Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v0.1.0` 时，在独立目录中下载 `vac-v0.1.0-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf vac-v0.0.1-compose.tar.gz
+tar -xzf vac-v0.1.0-compose.tar.gz
 mkdir -p config videos output
 cp -n .env.example .env
 ```
@@ -31,7 +31,7 @@ docker compose up -d --no-build --pull never
 docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --no-build --pull never
 ```
 
-直接在 Linux 运行时，根据架构下载 `vac-v0.0.1-linux-amd64.tar.gz` 或 `vac-v0.0.1-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
+直接在 Linux 运行时，根据架构下载 `vac-v0.1.0-linux-amd64.tar.gz` 或 `vac-v0.1.0-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
 
 ## 从源码构建并启动
 
@@ -76,7 +76,7 @@ docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --build
 1. 设置页检查 Intel 编码检测结果、监控及输出目录。默认查找大于 1000 MB 且已稳定 60 秒的视频。测试小样时可临时调低这两个值。
 2. 在视频库选择文件，调整预设或每个视频的目标大小，检查预计体积，再开始压缩。任务页会显示实际编码器和进度。
 3. 在验收页检查画面、声音、音轨、字幕和大小。可下载检查，满意后手动替换。更换封装会改变扩展名。
-4. 设置 → 历史与备份恢复中可恢复原片或清理输出副本。备份默认保留 7 天。对重要文件请先做独立备份。目录内的 `.vac-backup` 与临时文件由服务管理。
+4. 手动替换后，新建的原片备份保存在 `/output/.vac-backup`。若将 `./output` 挂载到 `/output`，备份就在宿主机的 `./output/.vac-backup`。设置 → 历史与备份恢复会显示备份路径，可恢复原片或清理成片的输出副本。旧备份仍可按历史记录中的原路径恢复。备份默认保留 7 天。对重要文件请先做独立备份。
 
 ## 本地开发与测试
 

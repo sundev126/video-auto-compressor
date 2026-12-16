@@ -61,6 +61,7 @@ async function act(j: Job, action: string) {
       {{ j.FinalPath }} · {{ size(j.Result.Size) }}<br />{{
         j.Backup ? '备份保留至 ' + new Date(j.Expires * 1000).toLocaleDateString() : '备份已清理'
       }}
+      <template v-if="j.Backup"><br />原片备份 {{ j.Backup }}</template>
     </p>
     <p class="path" v-if="j.Status === 'archived'">{{ j.Result.Path }}</p>
     <details v-if="j.Log">

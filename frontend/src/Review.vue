@@ -45,7 +45,9 @@ async function replace(j: Job) {
         j.Source.Path +
         '，扩展名为 .' +
         j.Options.Format +
-        '。备份保留 ' +
+        '。原片备份保存到 ' +
+        s.state!.out +
+        '/.vac-backup，保留 ' +
         s.state!.config.BackupDays +
         ' 天。',
       '确认替换',

@@ -191,6 +191,9 @@ func (a *App) validate(c *Config) error {
 	if !inside(a.out, c.Output) {
 		return fmt.Errorf("输出目录必须位于 %s 下", a.out)
 	}
+	if inside(a.backupDir(), c.Output) {
+		return errors.New("输出目录不能使用原片备份目录")
+	}
 	// Create one level at a time, rejecting symlinks before descending.
 	dir := a.out
 	rel, _ := filepath.Rel(dir, c.Output)

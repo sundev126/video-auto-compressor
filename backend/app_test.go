@@ -71,12 +71,16 @@ func TestSwapAndRestore(t *testing.T) {
 			j := ready(t, a, ext)
 			must(t, a.prepare(j, false))
 			a.swap(*j, false)
-			if j.Status != "replaced" || !j.backupOK(a.media) || !j.Result.valid(a.out) {
+			if j.Status != "replaced" || !a.backupOK(*j) || !j.Result.valid(a.out) || filepath.Dir(j.Backup) != a.backupDir() {
 				t.Fatal(j.Status, j.Log)
 			}
+			if exists(filepath.Join(a.media, ".vac-backup")) {
+				t.Fatal("created a backup directory beside the original")
+			}
+			backup := j.Backup
 			must(t, a.prepare(j, true))
 			a.swap(*j, true)
-			if j.Status != "restored" || !j.Source.valid(a.media) {
+			if j.Status != "restored" || !j.Source.valid(a.media) || exists(backup) {
 				t.Fatal(j.Status, j.Log)
 			}
 			sum, e := checksum(j.Source.Path)
@@ -88,17 +92,88 @@ func TestSwapAndRestore(t *testing.T) {
 	}
 }
 func TestRecoverInterruptedSwap(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		restore, rollback bool
+		want              string
+	}{
+		{"replace rollback", false, true, "ready"},
+		{"replace committed", false, false, "replaced"},
+		{"restore rollback", true, true, "replaced"},
+		{"restore committed", true, false, "restored"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := fixture(t)
+			j := ready(t, a, "mkv")
+			must(t, a.prepare(j, false))
+			if tc.restore {
+				a.swap(*j, false)
+				must(t, a.prepare(j, true))
+				must(t, a.restoreFromOutput(*j))
+			} else {
+				must(t, a.install(*j))
+			}
+			if tc.rollback {
+				// Simulate interruption with the previous file parked and before publication.
+				published := j.FinalPath
+				if tc.restore {
+					published = j.Source.Path
+				}
+				must(t, moveNew(published, j.Temp))
+			}
+			b, e := openApp(a.media, a.out, a.data)
+			must(t, e)
+			defer b.db.Close()
+			b.recoverJobs()
+			got := b.jobs[j.ID]
+			if got.Status != tc.want || exists(j.Temp) || exists(j.parkedPath()) {
+				t.Fatal(got.Status, got.Log)
+			}
+			if tc.want == "replaced" {
+				if !b.backupOK(*got) || !matches(b.media, got.FinalPath, got.FinalID) {
+					t.Fatal("replacement or original backup missing")
+				}
+			} else if !j.Source.valid(a.media) || exists(j.Backup) {
+				t.Fatal("original missing or backup left over")
+			}
+		})
+	}
+}
+func TestRestoreLegacyBackup(t *testing.T) {
+	a := fixture(t)
+	j := ready(t, a, "mkv")
+	dir := filepath.Join(a.media, ".vac-backup")
+	must(t, os.Mkdir(dir, 0700))
+	j.Backup = filepath.Join(dir, j.ID+".mkv")
+	j.FinalPath = filepath.Join(a.media, "假日 01.mp4")
+	must(t, moveNew(j.Source.Path, j.Backup))
+	must(t, stage(j.Result.Path, j.FinalPath, 0644))
+	info, e := os.Stat(j.FinalPath)
+	must(t, e)
+	j.FinalID = identity(j.FinalPath, info)
+	j.Status = "replaced"
+	must(t, a.prepare(j, true))
+	a.swap(*j, true)
+	if j.Status != "restored" || !j.Source.valid(a.media) || exists(j.FinalPath) {
+		t.Fatal(j.Status, j.Log)
+	}
+}
+func TestCleanupExpiredOutputBackup(t *testing.T) {
 	a := fixture(t)
 	j := ready(t, a, "mkv")
 	must(t, a.prepare(j, false))
-	must(t, stage(j.Result.Path, j.Temp, 0644))
-	must(t, moveNew(j.Source.Path, j.Backup))
-	b, e := openApp(a.media, a.out, a.data)
-	must(t, e)
-	defer b.db.Close()
-	b.recoverJobs()
-	if !j.Source.valid(a.media) || exists(j.Temp) || b.jobs[j.ID].Status != "ready" {
-		t.Fatal("recovery failed")
+	a.swap(*j, false)
+	if j.Status != "replaced" {
+		t.Fatal(j.Status, j.Log)
+	}
+	backup := j.Backup
+	a.cleanupExpiredBackups(time.Unix(j.Expires-1, 0))
+	if !a.backupOK(*j) {
+		t.Fatal("deleted a backup before expiry")
+	}
+	a.cleanupExpiredBackups(time.Unix(j.Expires, 0))
+	if j.Backup != "" || exists(backup) || !j.Result.valid(a.out) || !matches(a.media, j.FinalPath, j.FinalID) {
+		t.Fatal("only the expired original backup should be removed")
 	}
 }
 func TestRefuseUnsafeChanges(t *testing.T) {
