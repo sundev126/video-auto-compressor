@@ -104,6 +104,14 @@ def check(container, root):
     state = wait_until(lambda s: len(s["videos"]) == 1)
     assert not state["hardware"]["H264"]
     video = state["videos"][0]
+    source = url + "media/" + video["ID"]
+    with client.open(urllib.request.Request(source + "/source", headers={"Range": "bytes=0-63"})) as response:
+        assert response.status == 206 and response.read() == src.read_bytes()[:64]
+    with client.open(source + "/preview", timeout=20) as response:
+        assert response.headers.get_content_type() == "video/mp4"
+        preview = response.read()
+        assert preview[4:8] == b"ftyp" and b"avc1" in preview and b"moof" in preview
+    assert not request("state")["jobs"]
     request("jobs", {"IDs": [video["ID"]], "Options": dict(
         Codec="h264", Format="mp4", Mode="size", Target=0.3, Height=360,
         Device="auto", Speed="fast", Audio=96,

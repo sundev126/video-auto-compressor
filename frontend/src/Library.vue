@@ -7,12 +7,13 @@ import {
   ChevronRight,
   FolderOpen,
   MoreHorizontal,
-  Film,
+  Play,
   X,
 } from 'lucide-vue-next'
 import { Popup, PullRefresh } from 'vant'
 import { useStore, size, duration, defaults, estimate, change, type Video } from './store'
 import OptionsPanel from './OptionsPanel.vue'
+import LibraryPreview from './LibraryPreview.vue'
 const s = useStore()
 const data = computed(() => s.state!)
 const selected = ref<string[]>([]),
@@ -24,6 +25,7 @@ const selected = ref<string[]>([]),
   filters = ref(false),
   edit = ref(false),
   detail = ref<Video>(),
+  preview = ref<Video>(),
   pull = ref(false)
 const all = computed(() => data.value.videos.filter((v) => !data.value.ignored[v.ID]))
 const total = computed(() => all.value.reduce((n, v) => n + v.Size, 0))
@@ -117,15 +119,17 @@ async function toggleIgnore(v: Video) {
     </div>
     <div class="grid gap-3 lg:grid-cols-2">
       <article v-for="v in list" :key="v.ID" class="card file" :class="{ picked: selected.includes(v.ID) }">
-        <button class="filemain" @click="select(v)" :aria-pressed="selected.includes(v.ID)">
-          <div class="thumbnail">
-            <Film /><img
-              loading="lazy"
-              :src="'/api/media/' + v.ID + '/thumb'"
-              alt=""
-              @error="($event.target as HTMLElement).hidden = true"
-            /><small>{{ duration(v.Duration) }}</small>
-          </div>
+        <button type="button" class="thumbnail" :aria-label="'预览 ' + v.Name" @click="preview = v">
+          <img
+            loading="lazy"
+            :src="'/api/media/' + v.ID + '/thumb'"
+            alt=""
+            @error="($event.target as HTMLElement).hidden = true"
+          />
+          <span class="thumbnail-play" aria-hidden="true"><Play /></span>
+          <small aria-hidden="true">{{ duration(v.Duration) }}</small>
+        </button>
+        <button type="button" class="filemain" @click="select(v)" :aria-pressed="selected.includes(v.ID)">
           <div class="min-w-0">
             <h3 class="truncate">{{ v.Name }}</h3>
             <strong>{{ size(v.Size) }}</strong>
@@ -196,5 +200,6 @@ async function toggleIgnore(v: Video) {
       </button>
     </div></Popup
   >
+  <LibraryPreview v-if="preview" :video="preview" @close="preview = undefined" />
   <OptionsPanel v-if="edit && chosen.length" :videos="chosen" @close="edit = false" />
 </template>

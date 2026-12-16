@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -227,6 +229,7 @@ func (a *App) listen(w *fsnotify.Watcher) {
 }
 
 var thumbs = make(chan struct{}, 2)
+var previews = make(chan struct{}, 2)
 var cacheMu sync.Mutex
 
 func (a *App) stream(c *gin.Context) {
@@ -273,9 +276,52 @@ func (a *App) stream(c *gin.Context) {
 		c.File(path)
 		return
 	}
+	if kind == "preview" {
+		streamCompatiblePreview(c, v.Path)
+		return
+	}
 	if c.Query("download") == "1" {
 		c.FileAttachment(v.Path, v.Name)
 		return
 	}
 	http.ServeFile(c.Writer, c.Request, v.Path)
+}
+
+func streamCompatiblePreview(c *gin.Context, path string) {
+	select {
+	case previews <- struct{}{}:
+		defer func() { <-previews }()
+	default:
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	cmd := exec.CommandContext(c.Request.Context(), "ffmpeg",
+		"-nostdin", "-loglevel", "error", "-threads", "2", "-protocol_whitelist", "file,pipe", "-i", path,
+		"-map", "0:V:0", "-map", "0:a:0?", "-filter_threads", "1",
+		"-vf", "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+		"-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		"-force_key_frames", "expr:gte(t,n_forced*2)", "-c:a", "aac", "-ac", "2", "-b:a", "96k",
+		"-movflags", "+empty_moov+frag_keyframe+default_base_moof", "-f", "mp4", "pipe:1")
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	if err = cmd.Start(); err != nil {
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	defer cmd.Wait()
+
+	stream := bufio.NewReader(output)
+	if _, err = stream.Peek(1); err != nil {
+		c.Status(http.StatusUnprocessableEntity)
+		return
+	}
+	c.Header("Content-Type", "video/mp4")
+	c.Header("Accept-Ranges", "none")
+	c.Header("X-Accel-Buffering", "no")
+	if _, err = io.Copy(c.Writer, stream); err != nil {
+		_ = cmd.Process.Kill()
+	}
 }
