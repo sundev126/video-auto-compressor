@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -126,24 +125,56 @@ func TestRefuseUnsafeChanges(t *testing.T) {
 		t.Fatal("followed symlink")
 	}
 }
-func TestAuthAndLargerGuard(t *testing.T) {
+func TestDirectAPIAccess(t *testing.T) {
+	r := fixture(t).router()
+	for _, test := range []struct {
+		method, path string
+		want         int
+	}{
+		{"GET", "/api/state", 200},
+		{"GET", "/api/events", 200},
+		{"POST", "/api/scan", 204},
+		{"GET", "/api/auth", 404},
+		{"POST", "/api/auth", 404},
+		{"POST", "/api/logout", 404},
+	} {
+		req := httptest.NewRequest(test.method, test.path, nil)
+		if test.method == "POST" {
+			req.Header.Set("X-VAC", "1")
+		}
+		if test.path == "/api/events" {
+			// Stop after the initial refresh event.
+			ctx, cancel := context.WithCancel(req.Context())
+			cancel()
+			req = req.WithContext(ctx)
+		}
+		res := httptest.NewRecorder()
+		r.ServeHTTP(res, req)
+		if res.Code != test.want || res.Header().Get("Set-Cookie") != "" {
+			t.Fatalf("%s %s: got %d, headers %v", test.method, test.path, res.Code, res.Header())
+		}
+		if test.path == "/api/events" && !strings.Contains(res.Body.String(), "data: refresh") {
+			t.Fatal("missing initial event")
+		}
+	}
+}
+
+func TestPostHeaderAndLargerGuard(t *testing.T) {
 	a := fixture(t)
 	j := ready(t, a, "mp4")
 	r := a.router()
-	send := func(session string, allow bool) int {
+	send := func(header string, allow bool) int {
 		payload, _ := json.Marshal(map[string]bool{"Confirm": true, "AllowLarger": allow})
 		req := httptest.NewRequest("POST", "/api/job/"+j.ID+"/replace", bytes.NewReader(payload))
-		req.Header.Set("X-VAC", "1")
-		req.AddCookie(&http.Cookie{Name: "vac", Value: session})
+		req.Header.Set("X-VAC", header)
 		res := httptest.NewRecorder()
 		r.ServeHTTP(res, req)
 		return res.Code
 	}
-	if send("", true) != 401 {
-		t.Fatal("unauthorized request accepted")
+	if send("", true) != 403 {
+		t.Fatal("request without X-VAC accepted")
 	}
-	a.sessions["session"] = time.Now().Add(time.Hour)
-	if send("session", false) != 400 || j.Status != "ready" {
+	if send("1", false) != 400 || j.Status != "ready" {
 		t.Fatal("larger result not blocked")
 	}
 }

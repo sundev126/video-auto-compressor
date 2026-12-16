@@ -1,6 +1,7 @@
 *
 !frontend
 !backend
+!docker-entrypoint.sh
 frontend/node_modules
 backend/public
 backend/vac

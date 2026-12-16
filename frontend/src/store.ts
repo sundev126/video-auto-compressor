@@ -149,7 +149,7 @@ export const ask = (title: string, message: string, confirmButtonText = '确认'
     () => true,
     () => false,
   )
-export async function request(path: string, body?: unknown) {
+async function request(path: string, body?: unknown) {
   const r = await fetch(
     '/api/' + path,
     body === undefined
@@ -160,7 +160,6 @@ export async function request(path: string, body?: unknown) {
           body: JSON.stringify(body),
         },
   )
-  if (r.status === 401) location.reload()
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || '请求失败，请检查服务')
   return r.status === 204 ? null : r.json()
 }

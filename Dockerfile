@@ -25,5 +25,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=linux GOA
 
 FROM runtime
 COPY --from=build /vac /usr/local/bin/vac
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/vac-entrypoint
+RUN command -v setpriv >/dev/null
 EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/vac"]
+ENTRYPOINT ["/usr/local/bin/vac-entrypoint"]

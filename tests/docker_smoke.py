@@ -1,11 +1,9 @@
 """Smoke-test a local VAC image using only disposable volumes and synthetic video."""
 
 import hashlib
-import http.cookiejar
 import json
 import os
 from pathlib import Path
-import secrets
 import subprocess
 import tempfile
 import time
@@ -16,6 +14,53 @@ def docker(*args):
     return subprocess.check_output(["docker", *args], text=True).strip()
 
 
+def check_identity(uid, gid, groups, *args):
+    container = docker(
+        "run", "-d", "--pull=never", "--tmpfs", "/config:mode=1777",
+        "--tmpfs", "/output:mode=1777", "--tmpfs", "/videos:mode=1777", *args,
+    )
+    try:
+        for _ in range(30):
+            lines = docker("exec", container, "cat", "/proc/1/status").splitlines()
+            status = dict(line.split(":", 1) for line in lines if ":" in line)
+            if status["Name"].strip() == "vac":
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("VAC did not become PID 1")
+        assert status["Uid"].split() == [str(uid)] * 4, status
+        assert status["Gid"].split() == [str(gid)] * 4, status
+        # Some Docker runtimes also list the primary GID in supplementary groups.
+        extra = [int(g) for g in status["Groups"].split() if int(g) != gid]
+        assert sorted(extra) == sorted(groups), extra
+        assert int(status["CapEff"], 16) == 0, status
+    finally:
+        docker("rm", "-f", container)
+
+
+def check_entrypoint():
+    image = "video-auto-compressor:local"
+    check_identity(1000, 1000, [], image)
+    check_identity(1234, 2345, [3456], "--user", "1234:2345", "--group-add", "3456", image)
+    # Use the container's private pseudo-terminal as a character device, without a GPU.
+    check_identity(1001, 2001, [105, 106], "-t", "-e", "PUID=1001", "-e", "PGID=2001",
+                   "--group-add", "106", "--entrypoint", "/bin/sh", image, "-ec", """
+        mkdir -p /dev/dri
+        chgrp 105 /dev/pts/0
+        ln -s /dev/pts/0 /dev/dri/renderD128
+        ln -s /dev/pts/0 /dev/dri/renderD129
+        ln -s /dev/null /dev/dri/renderD130
+        touch /dev/dri/renderD131
+        chgrp 107 /dev/dri/renderD131
+        exec /usr/local/bin/vac-entrypoint
+    """)
+    for invalid in ("PUID=0", "PGID=abc", "PUID=4294967295"):
+        result = subprocess.run(["docker", "run", "--rm", "--pull=never", "-e", invalid, image],
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode == 1 and "PUID and PGID" in result.stderr, result
+    print("PASS: render group discovery, credential drop, non-root override and invalid IDs")
+
+
 def check(container, root):
     port = docker("port", container, "8080/tcp").split(":")[-1]
     url = f"http://127.0.0.1:{port}/api/"
@@ -24,7 +69,6 @@ def check(container, root):
     client.add_handler(urllib.request.HTTPHandler())
     client.add_handler(urllib.request.HTTPDefaultErrorHandler())
     client.add_handler(urllib.request.HTTPErrorProcessor())
-    client.add_handler(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
     def request(path, body=None):
         req = urllib.request.Request(url + path, headers={"X-VAC": "1", "Content-Type": "application/json"})
@@ -49,8 +93,6 @@ def check(container, root):
            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "/videos/测试 1.mkv")
     src = root / "videos" / "测试 1.mkv"
     before = hashlib.sha256(src.read_bytes()).digest()
-    assert request("auth")["setup"]
-    request("auth", {"Setup": True, "Password": secrets.token_hex(16)})
     cfg = request("state")["config"]
     cfg.update(Threshold=0.001, Stable=0, Output="/output/rendered")
     request("config", cfg)
@@ -84,6 +126,7 @@ def check(container, root):
 
 
 if __name__ == "__main__":
+    check_entrypoint()
     with tempfile.TemporaryDirectory(prefix="vac-smoke-") as folder:
         root = Path(folder)
         for name in ("videos", "config"):

@@ -2,19 +2,21 @@
 
 手机优先的 Linux / NAS 视频压缩工具。自动发现超过阈值的视频，手动调参、压缩、验收和替换。支持 Intel QSV、Intel VAAPI 与 CPU。完整设计及限制见 [项目方案](docs/方案.md)。
 
+**访问范围**　VAC 无需登录，打开后直接进入视频库。任何能连接服务的人都可以查看和下载媒体、更改设置，并在文件权限允许时替换原片或恢复备份。请仅向可信设备开放端口，远程访问时使用带身份验证的反向代理或 VPN，并限制对原始端口的直连。
+
 ## GitHub 自动发布
 
-推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v1.2.3` 形式的 Git 标签会发布 `v1.2.3` 和 `1.2.3` 两个镜像标签，并创建对应的 GitHub Release。
+推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v0.0.1` 形式的 Git 标签会发布 `v0.0.1` 和 `0.0.1` 两个镜像标签，并创建对应的 GitHub Release。
 
 工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`。仓库需要允许 Actions 写入 Packages 和发布 Release。如果已存在同名包，请检查该包是否授权当前仓库写入。用户能否直接拉取镜像取决于包的可见性。
 
-## 从 Release 部署
+## 从 [v0.0.1 Release](https://github.com/sundev126/video-auto-compressor/releases/tag/v0.0.1) 部署
 
-Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v1.2.3` 时，在独立目录中下载 `vac-v1.2.3-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
+Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v0.0.1` 时，在独立目录中下载 `vac-v0.0.1-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf vac-v1.2.3-compose.tar.gz
+tar -xzf vac-v0.0.1-compose.tar.gz
 mkdir -p config videos output
 cp -n .env.example .env
 ```
@@ -25,11 +27,11 @@ cp -n .env.example .env
 # CPU
 docker compose up -d --no-build --pull never
 
-# Intel GPU，先按下文配置 RENDER_GID
+# Intel GPU，确认宿主机存在 /dev/dri/renderD* 后启动
 docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --no-build --pull never
 ```
 
-直接在 Linux 运行时，根据架构下载 `vac-v1.2.3-linux-amd64.tar.gz` 或 `vac-v1.2.3-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
+直接在 Linux 运行时，根据架构下载 `vac-v0.0.1-linux-amd64.tar.gz` 或 `vac-v0.0.1-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
 
 ## 从源码构建并启动
 
@@ -52,16 +54,22 @@ docker compose up -d --build
 
 **使用 Intel GPU**
 
-检查有无渲染节点。将下列命令输出的数字填入 `.env` 的 `RENDER_GID`，使用两份 Compose 文件启动。
+确认宿主机存在渲染节点后，使用两份 Compose 文件启动。Intel 配置只映射 `/dev/dri`，镜像自动读取渲染设备的组号。
 
 ```sh
-stat -c '%g' /dev/dri/renderD128
+ls -l /dev/dri/renderD*
 docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --build
 ```
 
+**容器权限**
+
+- `PUID` 和 `PGID` 决定 VAC 访问文件时使用的账号和主组，均为正整数，默认各为 1000。请使用对挂载目录有相应权限的普通账号。镜像不会修改宿主机目录或设备权限。
+- 启动时入口脚本以 root 读取渲染组，再切换到普通账号运行 VAC。无需手填 `RENDER_GID` 或启用特权模式。启动后在「设置 → 硬件加速」检查 H.264 和 H.265 的试编码结果。
+- 自定义 Compose 配置请通过 `environment` 传入 `PUID` 和 `PGID`。若显式指定非 root 的 `user` 或 `--user`，进程会沿用 Docker 分配的用户和组，这时仍需自行授权设备。
+
 如构建环境无法访问默认 Go 模块代理，可在 `.env` 设置可信的 `GOPROXY`，或使用 Docker 的构建代理。首次构建需要下载依赖。
 
-在可信局域网打开 `http://NAS地址:8080` 并立即创建管理员密码。服务尚未初始化时可由首位访问者设置密码，请勿直接暴露到公网。若使用反向代理，请启用 HTTPS 并对 `/api/events` 关闭代理缓冲。
+在可信局域网打开 `http://NAS地址:8080` 即可使用。若使用反向代理，请启用 HTTPS 并对 `/api/events` 关闭代理缓冲。
 
 ## 首次使用
 
@@ -86,4 +94,4 @@ VAC_MEDIA=../videos VAC_OUTPUT=../output VAC_DATA=../config VAC_ADDR=127.0.0.1:8
 
 ## 容器集成测试
 
-在 Linux 主机上先用 `docker compose build` 构建本地镜像，再运行 `python3 tests/docker_smoke.py`。测试创建独立临时目录、临时容器和合成视频，通过 HTTP 验证 CPU 编码、视频分段请求、跨文件系统替换、清理副本及原片恢复，结束时移除测试容器。无需连接自己的媒体库。
+在 Linux 主机上先用 `docker compose build` 构建本地镜像，再运行 `python3 tests/docker_smoke.py`。测试使用容器内的伪终端模拟渲染设备，检查进程身份、附加组和无设备启动。随后使用临时目录和合成视频，通过 HTTP 验证 CPU 编码、视频分段请求、跨文件系统替换、清理副本及原片恢复。无需连接自己的媒体库。

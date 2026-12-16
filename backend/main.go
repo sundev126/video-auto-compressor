@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
 )
 
@@ -51,10 +50,6 @@ type App struct {
 	issue             string
 	wake, scan, watch chan struct{}
 	changed           chan struct{}
-	password          []byte
-	sessions          map[string]time.Time
-	failures          int
-	blocked           time.Time
 }
 
 func env(k, d string) string {
@@ -132,7 +127,7 @@ func openApp(media, out, data string) (*App, error) {
 	}
 	a := &App{db: db, media: media, out: out, data: data,
 		cfg:  Config{Sources: []string{media}, Output: out, Threshold: 1000, Recursive: true, Watch: true, Interval: 10, Stable: 60, Parallel: 1, Threads: 2, BackupDays: 7},
-		jobs: map[string]*Job{}, videos: map[string]Video{}, ignored: map[string]bool{}, sessions: map[string]time.Time{},
+		jobs: map[string]*Job{}, videos: map[string]Video{}, ignored: map[string]bool{},
 		wake: make(chan struct{}, 1), scan: make(chan struct{}, 1), watch: make(chan struct{}, 1), changed: make(chan struct{})}
 	rows, e := db.Query("SELECT k,v FROM state")
 	if e != nil {
@@ -149,8 +144,6 @@ func openApp(media, out, data string) (*App, error) {
 		switch k {
 		case "cfg":
 			val = &a.cfg
-		case "password":
-			val = &a.password
 		case "ignored":
 			val = &a.ignored
 		default:
@@ -217,52 +210,6 @@ func (a *App) validate(c *Config) error {
 	return nil
 }
 func fail(c *gin.Context, err any) { c.JSON(400, gin.H{"error": fmt.Sprint(err)}) }
-func (a *App) authorized(c *gin.Context) bool {
-	key, _ := c.Cookie("vac")
-	return a.sessions[key].After(time.Now())
-}
-func (a *App) auth(c *gin.Context) {
-	a.Lock()
-	defer a.Unlock()
-	if c.Request.Method == "POST" {
-		var input struct {
-			Password string
-			Setup    bool
-		}
-		if c.ShouldBindJSON(&input) != nil || len([]rune(input.Password)) < 8 || len(input.Password) > 72 {
-			fail(c, "密码至少 8 个字符，最多 72 字节")
-			return
-		}
-		if time.Now().Before(a.blocked) {
-			fail(c, "尝试过多，请稍后再试")
-			return
-		}
-		if len(a.password) == 0 && input.Setup {
-			hash, e := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
-			if e != nil || a.save("password", hash) != nil {
-				fail(c, "无法设置密码")
-				return
-			}
-			a.password = hash
-		} else if input.Setup || bcrypt.CompareHashAndPassword(a.password, []byte(input.Password)) != nil {
-			a.failures++
-			if a.failures >= 6 {
-				a.blocked = time.Now().Add(time.Minute)
-				a.failures = 0
-			}
-			fail(c, "密码错误或已初始化，请刷新后重试")
-			return
-		}
-		a.failures = 0
-		key := token()
-		a.sessions[key] = time.Now().Add(7 * 24 * time.Hour)
-		c.SetSameSite(http.SameSiteStrictMode)
-		c.SetCookie("vac", key, 604800, "/", "", c.Request.TLS != nil, true)
-		c.JSON(200, gin.H{"ok": true})
-		return
-	}
-	c.JSON(200, gin.H{"ok": a.authorized(c), "setup": len(a.password) == 0})
-}
 func (a *App) state(c *gin.Context) {
 	a.Lock()
 	defer a.Unlock()
@@ -295,11 +242,7 @@ func (a *App) events(c *gin.Context) {
 	for {
 		a.Lock()
 		ch := a.changed
-		ok := a.authorized(c)
 		a.Unlock()
-		if !ok {
-			return
-		}
 		fmt.Fprint(c.Writer, "data: refresh\n\n")
 		c.Writer.Flush()
 		select {
@@ -326,25 +269,8 @@ func (a *App) router() *gin.Engine {
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 		}
 	})
-	r.GET("/api/auth", a.auth)
-	r.POST("/api/auth", a.auth)
 	g := r.Group("/api", func(c *gin.Context) {
-		a.Lock()
-		ok := a.authorized(c)
-		a.Unlock()
-		if !ok {
-			c.AbortWithStatus(401)
-			return
-		}
 		c.Header("Cache-Control", "no-store")
-	})
-	g.POST("/logout", func(c *gin.Context) {
-		a.Lock()
-		defer a.Unlock()
-		key, _ := c.Cookie("vac")
-		delete(a.sessions, key)
-		a.notify()
-		c.Status(204)
 	})
 	g.GET("/state", a.state)
 	g.GET("/events", a.events)

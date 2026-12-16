@@ -233,16 +233,7 @@ input:focus {
 .brand img {
   width: 36px;
 }
-.brand span {
-  font-size: 15px;
-  font-weight: 550;
-  letter-spacing: 1px;
-  padding-left: 12px;
-  border-left: 1px solid #b7c8df;
-  line-height: 17px;
-  color: #455e80;
-}
-.gate {
+.connecting {
   min-height: 100dvh;
   display: grid;
   place-items: center;
@@ -250,67 +241,6 @@ input:focus {
     radial-gradient(ellipse at 8% 0, #e1edff, transparent 65%),
     radial-gradient(ellipse at 96% 100%, #e1eaff, transparent 65%), #f6f9ff;
   padding: 24px 16px;
-}
-.entry {
-  background: #fff;
-  border: 1px solid white;
-  box-shadow:
-    0 24px 72px #3457951a,
-    0 3px 9px #294da309;
-  width: min(100%, 440px);
-  border-radius: 25px;
-  overflow: hidden;
-}
-.intro {
-  display: flex;
-  flex-direction: column;
-  background: linear-gradient(148deg, #f0f7ff, #dceaff);
-  padding: 21px 22px 0;
-  position: relative;
-  isolation: isolate;
-}
-.intro:before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(#719cea22 1px, transparent 1px), linear-gradient(90deg, #719cea22 1px, transparent 1px);
-  background-size: 32px 32px;
-  mask-image: radial-gradient(#000, transparent 77%);
-  z-index: -1;
-}
-.hero {
-  height: 142px;
-  margin: -6px auto 0;
-}
-.pitch {
-  display: none;
-}
-.credentials {
-  padding: 24px 22px 30px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.credentials .badge {
-  align-self: start;
-  margin-bottom: 14px;
-}
-.credentials h1 {
-  margin-bottom: 6px;
-  font-size: 24px;
-}
-.credentials label {
-  margin: 20px 0 8px;
-  font-size: 14px;
-  font-weight: 550;
-}
-.credentials .error {
-  margin-top: 10px;
-}
-.credentials .field,
-.credentials .primary {
-  min-height: 50px;
 }
 main {
   margin: auto;
@@ -636,39 +566,6 @@ summary {
   }
 }
 @media (min-width: 760px) {
-  .entry {
-    display: grid;
-    grid-template-columns: 46% 54%;
-    width: min(920px, 95vw);
-    min-height: 548px;
-  }
-  .intro {
-    padding: 40px 34px;
-  }
-  .hero {
-    height: auto;
-    width: 100%;
-    margin: auto;
-  }
-  .pitch {
-    display: block;
-    text-align: center;
-    padding-bottom: 20px;
-  }
-  .pitch h2 {
-    font-size: 23px;
-    margin-bottom: 8px;
-  }
-  .pitch p {
-    font-size: 14px;
-    color: #506583;
-  }
-  .credentials {
-    padding: 40px clamp(32px, 5vw, 64px);
-  }
-  .credentials h1 {
-    font-size: 27px;
-  }
   .shell {
     padding-left: 190px;
   }

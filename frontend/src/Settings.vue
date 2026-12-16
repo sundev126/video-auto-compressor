@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { Switch } from 'vant'
-import { ChevronRight, LogOut, X } from 'lucide-vue-next'
+import { ChevronRight, X } from 'lucide-vue-next'
 import { useStore, engine, type Config } from './store'
 const s = useStore()
 const c = ref<Config>(JSON.parse(JSON.stringify(s.state!.config)))
-async function logout() {
-  if (await s.post('logout')) location.reload()
-}
 </script>
 <template>
   <form @submit.prevent="s.post('config', c, '设置已保存')">
@@ -73,6 +70,5 @@ async function logout() {
     <button type="button" class="row w-full mt-4" @click="s.navigate(4)">
       历史与备份恢复<ChevronRight />
     </button>
-    <button class="link error" type="button" @click="logout"><LogOut />退出登录</button>
   </form>
 </template>
