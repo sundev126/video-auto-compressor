@@ -98,16 +98,20 @@ type Options struct {
 }
 
 func (o Options) calculate(v Video) (int, int64, error) {
-	if (o.Codec != "h264" && o.Codec != "hevc") || (o.Format != "mp4" && o.Format != "mkv") || (o.Speed != "fast" && o.Speed != "medium" && o.Speed != "slow") || (o.Mode != "rate" && o.Mode != "size") || (o.Device != "auto" && o.Device != "cpu") || o.Height < 0 || o.Height > 4320 || o.FPS < 0 || o.FPS > 120 || o.Audio < 32 || o.Audio > 512 || v.Duration <= 0 {
+	if (o.Codec != "h264" && o.Codec != "hevc") || (o.Format != "mp4" && o.Format != "mkv") ||
+		(o.Speed != "fast" && o.Speed != "medium" && o.Speed != "slow") ||
+		(o.Device != "auto" && o.Device != "cpu") || o.Height < 0 || o.Height > 4320 ||
+		o.FPS < 0 || o.FPS > 120 || o.Audio < 32 || o.Audio > 512 || v.Duration <= 0 {
 		return 0, 0, errors.New("无效的压缩参数")
 	}
-	audio := o.Audio * v.Audio
-	if !o.AllAudio && v.Audio > 0 {
-		audio = o.Audio
+	tracks := v.Audio
+	if !o.AllAudio {
+		tracks = min(tracks, 1)
 	}
+	audio := o.Audio * tracks
 	if o.CopyAudio {
 		for i, k := range v.AudioRates {
-			if !o.AllAudio && i > 0 {
+			if i >= tracks {
 				break
 			}
 			if k > 0 {
@@ -115,15 +119,34 @@ func (o Options) calculate(v Video) (int, int64, error) {
 			}
 		}
 	}
-	rate := o.Rate
-	if o.Mode == "size" {
-		rate = int(math.Floor(o.Target*8000/1.01/v.Duration)) - audio
+	var rate float64
+	switch o.Mode {
+	case "rate":
+		rate = float64(o.Rate)
+	case "size":
+		rate = math.Floor(o.Target*8000/1.01/v.Duration) - float64(audio)
+	case "auto":
+		if v.Width <= 0 || v.Height <= 0 {
+			return 0, 0, errors.New("无法读取视频尺寸，请使用固定码率或目标大小")
+		}
+		scale := 1.0
+		if o.Height > 0 && o.Height < v.Height {
+			scale = float64(o.Height) / float64(v.Height)
+		}
+		// Budget from the output pixel count, using 1080p H.264 at 4000 kbps as the reference.
+		rate = 4000 * (float64(v.Width) * float64(v.Height) * scale * scale / (1920 * 1080))
+		if o.Codec == "hevc" {
+			rate *= 0.75
+		}
+		rate = min(max(math.Round(rate), 100), 200000)
+	default:
+		return 0, 0, errors.New("无效的压缩参数")
 	}
-	if rate < 100 || rate > 200000 {
-		return 0, 0, fmt.Errorf("%s 的视频码率须在 100 至 200000 kbps 之间，请调整目标大小", v.Name)
+	if !(rate >= 100 && rate <= 200000) {
+		return 0, 0, fmt.Errorf("%s 的视频码率须在 100 至 200000 kbps 之间，请调整码率或目标大小", v.Name)
 	}
-	est := int64(float64(rate+audio) * 125 * v.Duration * 1.01)
-	return rate, est, nil
+	est := int64((rate + float64(audio)) * 125 * v.Duration * 1.01)
+	return int(rate), est, nil
 }
 func argsFor(j Job, enc, device string, threads int) []string {
 	o := j.Options

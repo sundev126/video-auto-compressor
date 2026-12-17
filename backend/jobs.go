@@ -25,13 +25,15 @@ type Job struct {
 	BackupID, RestoreID                                                          string
 	OriginalPermissions                                                          *filePermissions `json:",omitempty"`
 	SourceDeletion                                                               bool             `json:",omitempty"`
+	PermanentDeletion                                                            bool             `json:",omitempty"`
+	DeleteFileKey                                                                string           `json:",omitempty"`
 	OutputRemoved                                                                bool
 	cancel                                                                       context.CancelFunc
 }
 
 func (j Job) active() bool {
 	switch j.Status {
-	case "queued", "running", "checking", "replacing", "restoring", "delete-queued", "deleting", "interrupted":
+	case "queued", "running", "checking", "replacing", "restoring", "delete-queued", "deleting", "purging", "interrupted":
 		return true
 	}
 	return false

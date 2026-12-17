@@ -445,8 +445,12 @@ func (a *App) reconcile(j *Job) {
 	if j.SourceDeletion {
 		if e := a.reconcileSourceDeletion(j); e != nil {
 			j.Status = "interrupted"
-			j.Log += fmt.Sprintf("删除或恢复未完成，已保留现存文件：%v；请检查 %s、%s 和 %s\n",
-				e, j.Backup, j.Temp, j.parkedPath())
+			if j.PermanentDeletion {
+				j.Log += fmt.Sprintf("永久删除未完成：%v。请检查 %s 和 %s\n", e, j.Source.Path, j.parkedPath())
+			} else {
+				j.Log += fmt.Sprintf("删除或恢复未完成，已保留现存文件：%v；请检查 %s、%s 和 %s\n",
+					e, j.Backup, j.Temp, j.parkedPath())
+			}
 		}
 		return
 	}
@@ -506,7 +510,7 @@ func (a *App) recoverJobs() {
 			}
 			j.Status = "failed"
 			j.Log += "服务中断，可重新开始"
-		case "replacing", "restoring", "deleting":
+		case "replacing", "restoring", "deleting", "purging":
 			a.reconcile(j)
 		default:
 			continue

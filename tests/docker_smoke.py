@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 
@@ -165,6 +166,32 @@ def check(container, root):
     for job in deletions:
         docker("exec", container, "test", "!", "-e", job["Backup"])
     print("PASS: batch source deletion and original restoration across filesystems")
+
+    video = wait_until(lambda s: len(s["videos"]) == 2)["videos"][0]
+    request("jobs", {"IDs": [video["ID"]], "Options": dict(
+        Codec="h264", Format="mp4", Mode="auto", Height=240,
+        Device="cpu", Speed="fast", Audio=96,
+    )})
+    state = wait_until(lambda s: any(j["Options"]["Mode"] == "auto" and j["Status"] == "ready" for j in s["jobs"]))
+    automated = next(j for j in state["jobs"] if j["Options"]["Mode"] == "auto")
+    assert automated["Rate"] == 198 and automated["Result"]["Height"] == 240
+    assert automated["Estimate"] == int((198 + 96) * 125 * video["Duration"] * 1.01)
+    print("PASS: automatic estimate and encoding use the same video bitrate")
+
+    other = wait_until(lambda s: len(s["videos"]) == 1)["videos"][0]
+    request("videos/delete-permanently", {"ID": other["ID"], "Confirm": True})
+    state = wait_until(lambda s: any(j.get("PermanentDeletion") and j["Status"] == "source-deleted" for j in s["jobs"]))
+    permanent = next(j for j in state["jobs"] if j.get("PermanentDeletion"))
+    assert not permanent["Backup"] and permanent["Expires"] == 0
+    removed = root / "videos" / other["Name"]
+    assert not removed.exists()
+    assert not docker("exec", container, "ls", "-A", "/output/.vac-backup")
+    try:
+        request("job/" + permanent["ID"] + "/restore", {"Confirm": True})
+        raise AssertionError("permanently deleted source was restorable")
+    except urllib.error.HTTPError as error:
+        assert error.code == 400
+    print("PASS: direct deletion frees the source without a backup or restore action")
 
 
 if __name__ == "__main__":

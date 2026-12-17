@@ -83,6 +83,20 @@ async function deleteVideos(videos: Video[]) {
     s.navigate(4)
   }
 }
+async function permanentlyDeleteVideo(video: Video) {
+  if (s.busy || data.value.readonly) return
+  if (!(await ask(
+    '永久删除视频？',
+    '将直接删除 ' + video.Name + '（' + size(video.Size) + '）。不会创建备份，删除后无法在 VAC 恢复。',
+    '永久删除',
+    '#b42318',
+  ))) return
+  if (await s.post('videos/delete-permanently', { ID: video.ID, Confirm: true }, '已提交直接删除')) {
+    selected.value = selected.value.filter((id) => id !== video.ID)
+    detail.value = undefined
+    s.navigate(4)
+  }
+}
 </script>
 <template>
   <PullRefresh
@@ -226,6 +240,12 @@ async function deleteVideos(videos: Video[]) {
         :disabled="s.busy || data.readonly"
         @click="deleteVideos([detail])"
       ><Trash2 />{{ data.readonly ? '源目录只读' : '删除并备份' }}</button>
+      <button
+        type="button"
+        class="link error w-full"
+        :disabled="s.busy || data.readonly"
+        @click="permanentlyDeleteVideo(detail)"
+      ><Trash2 />直接删除</button>
     </div></Popup
   >
   <LibraryPreview v-if="preview" :video="preview" @close="preview = undefined" />

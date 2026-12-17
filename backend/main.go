@@ -222,6 +222,7 @@ func (a *App) state(c *gin.Context) {
 	for _, j := range a.jobs {
 		view := *j
 		view.OriginalPermissions = nil
+		view.DeleteFileKey = ""
 		jobs = append(jobs, &view)
 		if j.Status == "replaced" {
 			hidden[j.Source.ID] = true
@@ -331,6 +332,7 @@ func (a *App) router() *gin.Engine {
 	})
 	g.POST("/jobs", a.enqueue)
 	g.POST("/videos/delete", a.enqueueSourceDelete)
+	g.POST("/videos/delete-permanently", a.enqueuePermanentDelete)
 	g.POST("/job/:id/:action", a.action)
 	g.GET("/media/:id/:kind", a.stream)
 	assets, _ := fs.Sub(web, "public")

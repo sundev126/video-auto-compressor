@@ -6,17 +6,17 @@
 
 ## GitHub 自动发布
 
-推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v0.3.0` 形式的 Git 标签会发布 `v0.3.0` 和 `0.3.0` 两个镜像标签，并创建对应的 GitHub Release。
+推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v0.4.0` 形式的 Git 标签会发布 `v0.4.0` 和 `0.4.0` 两个镜像标签，并创建对应的 GitHub Release。
 
 工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`。仓库需要允许 Actions 写入 Packages 和发布 Release。如果已存在同名包，请检查该包是否授权当前仓库写入。用户能否直接拉取镜像取决于包的可见性。
 
-## 从 [v0.3.0 Release](https://github.com/sundev126/video-auto-compressor/releases/tag/v0.3.0) 部署
+## 从 [v0.4.0 Release](https://github.com/sundev126/video-auto-compressor/releases/tag/v0.4.0) 部署
 
-Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v0.3.0` 时，在独立目录中下载 `vac-v0.3.0-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
+Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v0.4.0` 时，在独立目录中下载 `vac-v0.4.0-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf vac-v0.3.0-compose.tar.gz
+tar -xzf vac-v0.4.0-compose.tar.gz
 mkdir -p config videos output
 cp -n .env.example .env
 ```
@@ -31,7 +31,7 @@ docker compose up -d --no-build --pull never
 docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --no-build --pull never
 ```
 
-直接在 Linux 运行时，根据架构下载 `vac-v0.3.0-linux-amd64.tar.gz` 或 `vac-v0.3.0-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
+直接在 Linux 运行时，根据架构下载 `vac-v0.4.0-linux-amd64.tar.gz` 或 `vac-v0.4.0-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
 
 ## 从源码构建并启动
 
@@ -75,10 +75,12 @@ docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --build
 
 1. 设置页检查 Intel 编码检测结果、监控及输出目录。默认查找大于 1000 MB 且已稳定 60 秒的视频。测试小样时可临时调低这两个值。
 2. 点击视频库的缩略图可预览原片，点击文件信息或勾选框可选择操作对象。浏览器无法直接播放时会尝试兼容播放，也可下载原片。选中后可配置压缩，或点击「删除并备份」。单个视频也可在「文件详情」中删除。
+   在压缩设置中，「自动码率」会随分辨率和视频编码重算实际使用的码率和预计体积。「视频码率」使用固定码率，「目标大小」按目标体积反算码率。输出格式和编码设备会在估算卡片实时显示。
 3. 在验收页检查画面、声音、音轨、字幕和大小。可下载检查，满意后手动替换。更换封装会改变扩展名。
 4. 手动替换后，新建的原片备份保存在 `/output/.vac-backup`。若将 `./output` 挂载到 `/output`，备份就在宿主机的 `./output/.vac-backup`。设置 → 历史与备份恢复会显示备份路径，可恢复原片或清理成片的输出副本。旧备份仍可按历史记录中的原路径恢复。备份默认保留 7 天。对重要文件请先做独立备份。
 5. VAC 在发布成片前复制并核对原片的 UID、GID、权限位和受支持的文件 ACL。容器权限不足或文件系统拒绝复制时，保留原片并在任务日志记录原因。新备份会记录原权限，恢复时重新应用。飞牛 Windows ACL 的实际行为请用目标 NAS 上的普通用户先验证一条视频。
-6. 在视频库确认删除后，VAC 先将原片备份至 `/output/.vac-backup` 并校验，再从源目录移除。历史记录中的「原片已删除」项目可在备份保留期内恢复。原路径已有文件时停止恢复。只读挂载无法删除或恢复，备份保留期与替换原片共用，默认 7 天。
+6. 在视频库确认「删除并备份」后，VAC 先将原片备份至 `/output/.vac-backup` 并校验，再从源目录移除。历史记录中的「原片已删除」项目可在备份保留期内恢复。原路径已有文件时停止恢复。只读挂载无法删除或恢复，备份保留期与替换原片共用，默认 7 天。
+7. 单个视频的「文件详情」也可选择「直接删除」。确认后直接从源目录移除原片，历史记录显示「已永久删除」。此操作不会写入备份目录，完成后无法在 VAC 恢复。
 
 ## 本地开发与测试
 

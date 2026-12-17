@@ -15,7 +15,12 @@ import (
 func queueDeleteFixture(t *testing.T, a *App, v Video) *Job {
 	t.Helper()
 	a.videos[v.ID] = v
-	must(t, a.queueSourceDeletes([]string{v.ID}))
+	must(t, a.queueSourceDeletes([]string{v.ID}, false))
+	return startDeleteFixture(t, a, v)
+}
+
+func startDeleteFixture(t *testing.T, a *App, v Video) *Job {
+	t.Helper()
 	for _, j := range a.jobs {
 		if j.SourceDeletion && j.Source.ID == v.ID {
 			j.Status = "deleting"
@@ -25,6 +30,91 @@ func queueDeleteFixture(t *testing.T, a *App, v Video) *Job {
 	}
 	t.Fatal("missing deletion job")
 	return nil
+}
+
+func TestPermanentDeleteWithoutBackup(t *testing.T) {
+	a := fixture(t)
+	v := sample(t, filepath.Join(a.media, "clip.mov"), "original")
+	a.videos[v.ID] = v
+	r := a.router()
+	post := func(path string, payload map[string]any) int {
+		body, e := json.Marshal(payload)
+		must(t, e)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+		req.Header.Set("X-VAC", "1")
+		res := httptest.NewRecorder()
+		r.ServeHTTP(res, req)
+		return res.Code
+	}
+	endpoint := "/api/videos/delete-permanently"
+	for _, input := range []map[string]any{
+		{"ID": v.ID}, {"IDs": []string{v.ID}, "Confirm": true}, {"ID": "missing", "Confirm": true},
+	} {
+		if post(endpoint, input) != http.StatusBadRequest || len(a.jobs) != 0 || !v.valid(a.media) {
+			t.Fatal("invalid permanent deletion changed the source or created a job")
+		}
+	}
+	occupied := &Job{ID: token(), Source: v, Status: "ready"}
+	a.jobs[occupied.ID] = occupied
+	if post(endpoint, map[string]any{"ID": v.ID, "Confirm": true}) != http.StatusBadRequest {
+		t.Fatal("pending review did not prevent deletion")
+	}
+	delete(a.jobs, occupied.ID)
+	if post(endpoint, map[string]any{"ID": v.ID, "Confirm": true}) != http.StatusNoContent || !v.valid(a.media) {
+		t.Fatal("confirmed permanent deletion was not queued")
+	}
+	j := startDeleteFixture(t, a, v)
+	a.finishFileOperation(*j, a.deleteSource(*j))
+	if !j.PermanentDeletion || j.Status != "source-deleted" || j.Backup != "" || j.Expires != 0 ||
+		exists(v.Path) || exists(j.parkedPath()) || exists(a.backupDir()) {
+		t.Fatal(j.Status, j.Log)
+	}
+	if post("/api/job/"+j.ID+"/restore", map[string]any{"Confirm": true}) != http.StatusBadRequest {
+		t.Fatal("permanent deletion could be restored")
+	}
+}
+
+func TestPermanentDeleteRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		unlink  bool
+		changed bool
+		want    string
+	}{
+		{name: "before unlink", want: "source-deleted"},
+		{name: "after unlink", unlink: true, want: "source-deleted"},
+		{name: "different file in parking path", changed: true, want: "interrupted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := fixture(t)
+			v := sample(t, filepath.Join(a.media, "clip.mov"), "original")
+			a.videos[v.ID] = v
+			must(t, a.queueSourceDeletes([]string{v.ID}, true))
+			j := startDeleteFixture(t, a, v)
+			must(t, a.deleteSource(*j))
+			parked := j.parkedPath()
+			if tc.unlink {
+				j.Status = "purging"
+				must(t, a.save(j.ID, j))
+				must(t, os.Remove(parked))
+			}
+			if tc.changed {
+				info, e := os.Stat(parked)
+				must(t, e)
+				must(t, moveNew(parked, parked+".held"))
+				must(t, os.WriteFile(parked, []byte("replaced"), 0644))
+				must(t, os.Chtimes(parked, info.ModTime(), info.ModTime()))
+			}
+			reopened, e := openApp(a.media, a.out, a.data)
+			must(t, e)
+			defer reopened.db.Close()
+			reopened.recoverJobs()
+			got := reopened.jobs[j.ID]
+			if got.Status != tc.want || exists(v.Path) || exists(parked) != tc.changed || exists(a.backupDir()) {
+				t.Fatal(got.Status, got.Log)
+			}
+		})
+	}
 }
 
 func TestDeleteSelectionConfirmation(t *testing.T) {

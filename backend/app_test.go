@@ -67,6 +67,57 @@ func TestRateAndTarget(t *testing.T) {
 		t.Fatal("invalid rate accepted")
 	}
 }
+func TestAutomaticVideoRate(t *testing.T) {
+	v := Video{Width: 1920, Height: 1080, Duration: 100, Audio: 2, AudioRates: []int{192}}
+	o := preset()
+	o.Mode, o.Height = "auto", 1080
+	o.CopyAudio, o.AllAudio = true, true
+	check := func(want int) {
+		t.Helper()
+		rate, size, e := o.calculate(v)
+		must(t, e)
+		expected := int64(float64(want+192+128) * 125 * v.Duration * 1.01)
+		if rate != want || size != expected {
+			t.Fatalf("rate = %d, size = %d; want %d, %d", rate, size, want, expected)
+		}
+	}
+	check(4000)
+	o.Height = 2160
+	check(4000) // The source is never enlarged.
+	o.Height = 720
+	check(1778)
+	o.Codec = "hevc"
+	check(1333)
+	o.Format, o.Device = "mkv", "cpu"
+	check(1333)
+	o.Height = 480
+	check(593)
+	o.Mode = "rate"
+	check(1000)
+}
+
+func TestProbeRotatedVideoSize(t *testing.T) {
+	for _, command := range []string{"ffmpeg", "ffprobe"} {
+		if _, e := exec.LookPath(command); e != nil {
+			t.Skip(command + " is unavailable")
+		}
+	}
+	dir := t.TempDir()
+	source, rotated := filepath.Join(dir, "source.mp4"), filepath.Join(dir, "rotated.mov")
+	for _, args := range [][]string{
+		{"-f", "lavfi", "-i", "color=s=320x240:r=24", "-frames:v", "4", "-c:v", "libx264", "-threads", "1", source},
+		{"-i", source, "-c", "copy", "-metadata:s:v:0", "rotate=90", rotated},
+	} {
+		if output, e := exec.Command("ffmpeg", append([]string{"-v", "error"}, args...)...).CombinedOutput(); e != nil {
+			t.Fatalf("ffmpeg: %v\n%s", e, output)
+		}
+	}
+	v, e := probe(rotated)
+	must(t, e)
+	if v.Width != 240 || v.Height != 320 {
+		t.Fatalf("display dimensions = %d×%d; want 240×320", v.Width, v.Height)
+	}
+}
 func TestSwapAndRestore(t *testing.T) {
 	for _, ext := range []string{"mkv", "mp4"} {
 		t.Run(ext, func(t *testing.T) {

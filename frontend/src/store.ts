@@ -23,7 +23,7 @@ export interface Options {
   Device: string
   Rate: number
   Height: number
-  Mode: string
+  Mode: 'rate' | 'size' | 'auto'
   Target: number
   FPS: number
   Speed: string
@@ -79,6 +79,7 @@ export interface Job {
   Expires: number
   OutputRemoved: boolean
   SourceDeletion?: boolean
+  PermanentDeletion?: boolean
   Rate: number
   Order: number
 }
@@ -103,11 +104,24 @@ export interface State {
   }
 }
 export function estimate(v: Video, o: Options) {
-  let audio = o.Audio * (o.AllAudio ? v.Audio : Math.min(v.Audio, 1))
-  if (o.CopyAudio)
-    audio = (v.AudioRates || []).slice(0, o.AllAudio ? v.Audio : 1).reduce((n, k) => n + (k || o.Audio), 0)
-  const rate = o.Mode === 'size' ? Math.floor((o.Target * 8000) / 1.01 / v.Duration) - audio : o.Rate
-  return { rate, size: (rate + audio) * 125 * v.Duration * 1.01 }
+  const trackCount = o.AllAudio ? v.Audio : Math.min(v.Audio, 1)
+  let audio = o.Audio * trackCount
+  if (o.CopyAudio) {
+    for (const rate of (v.AudioRates || []).slice(0, trackCount)) {
+      if (rate > 0) audio += rate - o.Audio
+    }
+  }
+  let rate = Number(o.Rate)
+  if (o.Mode === 'size') {
+    rate = Math.floor((o.Target * 8000) / 1.01 / v.Duration) - audio
+  } else if (o.Mode === 'auto') {
+    if (v.Width <= 0 || v.Height <= 0) return { rate: NaN, size: NaN }
+    const scale = o.Height > 0 ? Math.min(1, o.Height / v.Height) : 1
+    const pixels = v.Width * v.Height * scale * scale
+    const budget = 4000 * (pixels / (1920 * 1080)) * (o.Codec === 'hevc' ? 0.75 : 1)
+    rate = Math.min(200000, Math.max(100, Math.round(budget)))
+  }
+  return { rate, size: Math.floor((rate + audio) * 125 * v.Duration * 1.01) }
 }
 export function size(n: number) {
   if (!Number.isFinite(n) || n < 0) return '—'
@@ -133,6 +147,7 @@ export const label: Record<string, string> = {
   replaced: '已替换',
   'delete-queued': '等待删除',
   deleting: '正在备份并删除',
+  purging: '正在直接删除',
   'source-deleted': '原片已删除',
   'delete-failed': '删除失败',
   restoring: '正在恢复',
@@ -143,13 +158,13 @@ export const label: Record<string, string> = {
 }
 export const engine = (enc?: string) =>
   enc?.includes('qsv') ? 'Intel QSV' : enc?.includes('vaapi') ? 'Intel VAAPI' : 'CPU'
-export const ask = (title: string, message: string, confirmButtonText = '确认') =>
+export const ask = (title: string, message: string, confirmButtonText = '确认', confirmButtonColor = '#245ff5') =>
   showConfirmDialog({
     title,
     message,
     confirmButtonText,
     cancelButtonText: '取消',
-    confirmButtonColor: '#245ff5',
+    confirmButtonColor,
   }).then(
     () => true,
     () => false,
@@ -176,7 +191,7 @@ export const useStore = defineStore('vac', () => {
   const jobs = computed(() => state.value?.jobs ?? [])
   const active = computed(() =>
     jobs.value
-      .filter((j) => ['queued', 'running', 'checking', 'replacing', 'restoring', 'delete-queued', 'deleting'].includes(j.Status))
+      .filter((j) => ['queued', 'running', 'checking', 'replacing', 'restoring', 'delete-queued', 'deleting', 'purging'].includes(j.Status))
       .sort((a, b) => Number(a.Status === 'queued') - Number(b.Status === 'queued') || a.Order - b.Order),
   )
   const review = computed(() => jobs.value.filter((j) => j.Status === 'ready'))

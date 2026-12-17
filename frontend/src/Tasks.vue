@@ -12,6 +12,13 @@ const list = computed(() =>
       ? s.jobs.filter((j) => ['failed', 'delete-failed', 'cancelled', 'interrupted'].includes(j.Status))
       : s.active,
 )
+function statusLabel(job: Job) {
+  if (job.PermanentDeletion) {
+    if (job.Status === 'source-deleted') return '已永久删除'
+    if (job.Status === 'deleting' || job.Status === 'purging') return '正在直接删除'
+  }
+  return label[job.Status]
+}
 async function act(j: Job, action: string) {
   if (action === 'cancel' && !(await ask('取消任务？', j.Source.Name, '取消任务'))) return
   if (
@@ -41,7 +48,7 @@ async function act(j: Job, action: string) {
     <div class="flex justify-between gap-2 items-start">
       <h3 class="path">{{ j.Source.Name }}</h3>
       <span class="badge" :class="{ error: ['failed', 'delete-failed', 'interrupted'].includes(j.Status) }">{{
-        label[j.Status]
+        statusLabel(j)
       }}</span>
     </div>
     <p>{{ new Date(j.Created).toLocaleString('zh-CN') }} · {{ size(j.Source.Size) }}</p>
@@ -60,7 +67,8 @@ async function act(j: Job, action: string) {
     <p v-if="j.Status === 'replaced' || j.Status === 'source-deleted'" class="path">
       <template v-if="j.SourceDeletion">{{ j.Source.Path }}</template>
       <template v-else>{{ j.FinalPath }} · {{ size(j.Result.Size) }}</template><br />{{
-        j.Backup ? '备份保留至 ' + new Date(j.Expires * 1000).toLocaleDateString() : '备份已清理'
+        j.PermanentDeletion ? '无备份，无法恢复' :
+          j.Backup ? '备份保留至 ' + new Date(j.Expires * 1000).toLocaleDateString() : '备份已清理'
       }}
       <template v-if="j.Backup"><br />原片备份 {{ j.Backup }}</template>
     </p>
@@ -81,7 +89,7 @@ async function act(j: Job, action: string) {
         清理输出副本
       </button>
       <button
-        v-if="['replaced', 'source-deleted'].includes(j.Status) && j.Backup"
+        v-if="['replaced', 'source-deleted'].includes(j.Status) && !j.PermanentDeletion && j.Backup"
         class="link"
         :disabled="s.busy || s.state?.readonly"
         @click="act(j, 'restore')"

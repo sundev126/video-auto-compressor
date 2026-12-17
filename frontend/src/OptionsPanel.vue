@@ -25,9 +25,36 @@ const larger = computed(() => results.value.filter((r, i) => r.size > props.vide
 const invalid = computed(() =>
   results.value.some((r) => !Number.isFinite(r.rate) || r.rate < 100 || r.rate > 200000),
 )
-const encoder = computed(() =>
-  engine(o.value.Device === 'cpu' ? '' : (o.value.Codec === 'hevc' ? s.hw?.HEVC : s.hw?.H264)?.[0]),
+const autoEncoder = computed(() =>
+  engine((o.value.Codec === 'hevc' ? s.hw?.HEVC : s.hw?.H264)?.[0]),
 )
+const encoder = computed(() => o.value.Device === 'cpu' ? 'CPU' : autoEncoder.value)
+const outputSettings = computed(() => [
+  o.value.Codec === 'hevc' ? 'H.265' : 'H.264',
+  o.value.Format.toUpperCase(),
+  o.value.Height > 0 ? '最高 ' + o.value.Height + 'p' : '原始分辨率',
+])
+const bitrateLabel = computed(() => {
+  if (invalid.value || !results.value.length) return ''
+  let lowest = Infinity
+  let highest = 0
+  for (const { rate } of results.value) {
+    lowest = Math.min(lowest, rate)
+    highest = Math.max(highest, rate)
+  }
+  return (lowest === highest ? String(lowest) : lowest + '–' + highest) + ' kbps'
+})
+const estimateHint = computed(() => {
+  if (o.value.Mode === 'auto')
+    return '按输出尺寸和视频编码调整码率。切换封装或设备不会调整码率。'
+  if (o.value.Mode === 'size')
+    return '预计体积由目标大小决定，音轨设置会改变分配给画面的码率。'
+  return '预计体积随音视频码率变化。想随分辨率或编码缩减体积，可切换「自动码率」。'
+})
+function setMode(mode: Options['Mode']) {
+  o.value.Mode = mode
+  name.value = '自定义'
+}
 async function start() {
   if (invalid.value) return
   if (
@@ -58,12 +85,17 @@ function setRate(rate: number | number[]) {
       <h2>
         压缩设置 <small>已选 {{ videos.length }} 个</small>
       </h2>
-      <div class="estimate">
+      <div class="estimate" aria-live="polite">
         <p>原始 {{ size(src) }} → 预计 {{ invalid ? '—' : size(total) }}</p>
         <h2 :class="{ error: larger > 0 }">
           {{ invalid ? '请调整目标' : change(src, total) }} <small>{{ encoder }}</small>
         </h2>
-        <div class="track"><div :style="{ width: Math.min(100, (total / src) * 100) + '%' }"></div></div>
+        <div v-if="!invalid && src > 0" class="track">
+          <div :style="{ width: Math.min(100, (total / src) * 100) + '%' }"></div>
+        </div>
+        <p class="estimate-output">
+          {{ outputSettings.join(' · ') }}<template v-if="bitrateLabel"> · {{ bitrateLabel }}</template>
+        </p>
       </div>
       <div class="segment">
         <button v-for="(_, k) in presets" type="button" :class="{ on: name === k }" @click="choose(k)">
@@ -71,8 +103,9 @@ function setRate(rate: number | number[]) {
         </button>
       </div>
       <div class="segment">
-        <button type="button" :class="{ on: o.Mode === 'rate' }" @click="o.Mode = 'rate'">视频码率</button
-        ><button type="button" :class="{ on: o.Mode === 'size' }" @click="o.Mode = 'size'">目标大小</button>
+        <button type="button" :class="{ on: o.Mode === 'rate' }" :aria-pressed="o.Mode === 'rate'" @click="setMode('rate')">视频码率</button>
+        <button type="button" :class="{ on: o.Mode === 'auto' }" :aria-pressed="o.Mode === 'auto'" @click="setMode('auto')">自动码率</button>
+        <button type="button" :class="{ on: o.Mode === 'size' }" :aria-pressed="o.Mode === 'size'" @click="setMode('size')">目标大小</button>
       </div>
       <template v-if="o.Mode === 'rate'">
         <label class="row"
@@ -92,12 +125,14 @@ function setRate(rate: number | number[]) {
           />
         </div>
       </template>
-      <label v-else class="row"
+      <label v-if="o.Mode === 'size'" class="row"
         >每个视频 (MB)<input required type="number" min="0.01" step="any" v-model.number="o.Target"
       /></label>
-      <p v-if="invalid" class="warn">反算码率超出 100 至 200000 kbps，请调整参数。</p>
+      <p v-if="invalid" class="warn">
+        {{ o.Mode === 'auto' ? '无法读取视频尺寸，请切换视频码率或目标大小。' : '视频码率需在 100 至 200000 kbps，请调整参数。' }}
+      </p>
       <p v-else-if="larger" class="warn">{{ larger }} 个视频预计比原片更大</p>
-      <p v-else class="hint">按音视频码率估算，成片大小可能有偏差。</p>
+      <p class="hint">{{ estimateHint }}成片大小可能有偏差。</p>
       <label class="row"
         >视频编码<select v-model="o.Codec">
           <option value="h264">H.264</option>
@@ -118,7 +153,7 @@ function setRate(rate: number | number[]) {
       >
       <label class="row"
         >编码设备<select v-model="o.Device">
-          <option value="auto">自动 · {{ encoder }}</option>
+          <option value="auto">自动 · {{ autoEncoder }}</option>
           <option value="cpu">仅 CPU</option>
         </select></label
       >
@@ -153,7 +188,9 @@ function setRate(rate: number | number[]) {
       </p>
       <p class="warn" v-if="o.Codec === 'hevc' || o.Format === 'mkv'">部分浏览器可能无法播放此格式。</p>
       <div class="sticky-action">
-        <button class="primary w-full" :disabled="invalid || s.busy">开始压缩 · {{ size(total) }}</button>
+        <button class="primary w-full" :disabled="invalid || s.busy">
+          开始压缩<template v-if="!invalid"> · {{ size(total) }}</template>
+        </button>
       </div>
     </form>
   </Popup>

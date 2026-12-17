@@ -581,6 +581,10 @@ footer {
   align-items: center;
   justify-content: space-between;
 }
+.estimate-output {
+  margin-top: 8px;
+  color: #365583;
+}
 .track {
   height: 7px;
   border-radius: 20px;

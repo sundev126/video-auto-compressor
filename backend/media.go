@@ -59,6 +59,7 @@ func probe(p string) (Video, error) {
 			Codec_name, Codec_type, Bit_rate, Color_transfer string
 			Width, Height                                    int
 			Disposition                                      struct{ Attached_pic int }
+			SideData                                         []struct{ Rotation int } `json:"side_data_list"`
 		}
 	}
 	if e = json.Unmarshal(raw, &meta); e != nil {
@@ -83,6 +84,12 @@ func probe(p string) (Video, error) {
 				continue
 			}
 			v.Width, v.Height = s.Width, s.Height
+			for _, data := range s.SideData {
+				if rotation := data.Rotation % 180; rotation == 90 || rotation == -90 {
+					v.Width, v.Height = v.Height, v.Width
+					break
+				}
+			}
 			v.Codec = strings.ToUpper(s.Codec_name)
 			if s.Color_transfer == "smpte2084" || s.Color_transfer == "arib-std-b67" {
 				v.HDR = s.Color_transfer
