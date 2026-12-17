@@ -123,7 +123,7 @@ func TestSwapAndRestore(t *testing.T) {
 		t.Run(ext, func(t *testing.T) {
 			a := fixture(t)
 			j := ready(t, a, ext)
-			must(t, a.prepare(j, false))
+			must(t, a.prepare(j, "replace"))
 			a.swap(*j, false)
 			if j.Status != "replaced" || !a.backupOK(*j) || !j.Result.valid(a.out) || filepath.Dir(j.Backup) != a.backupDir() {
 				t.Fatal(j.Status, j.Log)
@@ -132,7 +132,7 @@ func TestSwapAndRestore(t *testing.T) {
 				t.Fatal("created a backup directory beside the original")
 			}
 			backup := j.Backup
-			must(t, a.prepare(j, true))
+			must(t, a.prepare(j, "restore"))
 			a.swap(*j, true)
 			if j.Status != "restored" || !j.Source.valid(a.media) || exists(backup) {
 				t.Fatal(j.Status, j.Log)
@@ -159,10 +159,10 @@ func TestRecoverInterruptedSwap(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := fixture(t)
 			j := ready(t, a, "mkv")
-			must(t, a.prepare(j, false))
+			must(t, a.prepare(j, "replace"))
 			if tc.restore {
 				a.swap(*j, false)
-				must(t, a.prepare(j, true))
+				must(t, a.prepare(j, "restore"))
 				must(t, a.restoreFromOutput(*j))
 			} else {
 				must(t, a.install(*j))
@@ -206,7 +206,7 @@ func TestRestoreLegacyBackup(t *testing.T) {
 	must(t, e)
 	j.FinalID = identity(j.FinalPath, info)
 	j.Status = "replaced"
-	must(t, a.prepare(j, true))
+	must(t, a.prepare(j, "restore"))
 	a.swap(*j, true)
 	if j.Status != "restored" || !j.Source.valid(a.media) || exists(j.FinalPath) {
 		t.Fatal(j.Status, j.Log)
@@ -215,7 +215,7 @@ func TestRestoreLegacyBackup(t *testing.T) {
 func TestCleanupExpiredOutputBackup(t *testing.T) {
 	a := fixture(t)
 	j := ready(t, a, "mkv")
-	must(t, a.prepare(j, false))
+	must(t, a.prepare(j, "replace"))
 	a.swap(*j, false)
 	if j.Status != "replaced" {
 		t.Fatal(j.Status, j.Log)
@@ -230,6 +230,167 @@ func TestCleanupExpiredOutputBackup(t *testing.T) {
 		t.Fatal("only the expired original backup should be removed")
 	}
 }
+func TestCleanBackup(t *testing.T) {
+	for _, name := range []string{"replacement", "legacy replacement", "source deletion", "retry after unlink"} {
+		t.Run(name, func(t *testing.T) {
+			a := fixture(t)
+			var j *Job
+			if name == "source deletion" {
+				v := sample(t, filepath.Join(a.media, "clip.mov"), "original")
+				j = queueDeleteFixture(t, a, v)
+				a.finishFileOperation(*j, a.deleteSource(*j))
+			} else {
+				j = ready(t, a, "mkv")
+				must(t, a.prepare(j, "replace"))
+				a.swap(*j, false)
+			}
+			if name == "legacy replacement" {
+				dir := filepath.Join(a.media, ".vac-backup")
+				must(t, os.Mkdir(dir, 0700))
+				legacy := filepath.Join(dir, filepath.Base(j.Backup))
+				must(t, moveNew(j.Backup, legacy))
+				j.Backup, j.BackupID = legacy, ""
+				must(t, a.save(j.ID, j))
+			}
+			if !a.backupOK(*j) {
+				t.Fatal("missing backup", j.Status, j.Log)
+			}
+			backup, status := j.Backup, j.Status
+			router := a.router()
+			post := func(action, body string) int {
+				t.Helper()
+				req := httptest.NewRequest("POST", "/api/job/"+j.ID+"/"+action, strings.NewReader(body))
+				req.Header.Set("X-VAC", "1")
+				res := httptest.NewRecorder()
+				router.ServeHTTP(res, req)
+				return res.Code
+			}
+			if post("clean-backup", `{}`) != 400 || !a.backupOK(*j) {
+				t.Fatal("unconfirmed cleanup affected the backup")
+			}
+			j.Status = "restoring"
+			if post("clean-backup", `{"Confirm":true}`) != 400 || !a.backupOK(*j) {
+				t.Fatal("cleanup interfered with a restore")
+			}
+			j.Status = status
+
+			parked := backup + ".test"
+			must(t, moveNew(backup, parked))
+			other := sample(t, backup, "unrelated file at the backup path")
+			if post("clean-backup", `{"Confirm":true}`) != 400 || !other.valid(filepath.Dir(backup)) {
+				t.Fatal("cleanup removed a changed backup")
+			}
+			must(t, os.Remove(backup))
+			must(t, os.Symlink(parked, backup))
+			if post("clean-backup", `{"Confirm":true}`) != 400 || !exists(backup) || !exists(parked) {
+				t.Fatal("cleanup accepted a symlink")
+			}
+			must(t, os.Remove(backup))
+			must(t, moveNew(parked, backup))
+			if name == "retry after unlink" {
+				must(t, os.Remove(backup))
+			}
+			if post("clean-backup", `{"Confirm":true}`) != 204 || j.Status != status || exists(backup) {
+				t.Fatal("backup cleanup failed", j.Status, j.Log)
+			}
+			if status == "replaced" && (!j.Result.valid(a.out) || !matches(a.media, j.FinalPath, j.FinalID)) {
+				t.Fatal("cleanup affected a compressed file")
+			}
+			if post("restore", `{"Confirm":true}`) != 400 {
+				t.Fatal("cleaned backup was still restorable")
+			}
+			reopened, e := openApp(a.media, a.out, a.data)
+			must(t, e)
+			defer reopened.db.Close()
+			got := reopened.jobs[j.ID]
+			if got == nil || got.Status != status || got.Backup != "" || got.BackupID != "" || got.Expires != 0 || got.OriginalPermissions != nil {
+				t.Fatal("cleanup did not persist", got)
+			}
+		})
+	}
+}
+func TestReplaceAndDeleteOriginal(t *testing.T) {
+	a := fixture(t)
+	j := ready(t, a, "mkv")
+	must(t, os.Chmod(j.Source.Path, 0640))
+	router := a.router()
+	post := func(action, body string) int {
+		req := httptest.NewRequest("POST", "/api/job/"+j.ID+"/"+action, strings.NewReader(body))
+		req.Header.Set("X-VAC", "1")
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res.Code
+	}
+	if post("replace-permanently", `{"AllowLarger":true}`) != 400 ||
+		post("replace-permanently", `{"Confirm":true}`) != 400 || !j.Source.valid(a.media) {
+		t.Fatal("confirmation or size guard failed")
+	}
+	if post("replace-permanently", `{"Confirm":true,"AllowLarger":true}`) != 204 {
+		t.Fatal("confirmed replacement was rejected")
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		a.Lock()
+		result, changed := *j, a.changed
+		a.Unlock()
+		if result.Status != "replacing" {
+			if result.Status != "replaced" || !result.DiscardOriginal || result.Backup != "" || result.Expires != 0 ||
+				exists(result.Source.Path) || exists(result.parkedPath()) || exists(a.backupDir()) || !result.Result.valid(a.out) {
+				t.Fatal("replacement did not finish without a backup", result.Status, result.Log)
+			}
+			break
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatal("replacement timed out")
+		}
+	}
+	info, e := os.Stat(j.FinalPath)
+	must(t, e)
+	sum, e := checksum(j.FinalPath)
+	must(t, e)
+	if info.Mode().Perm() != 0640 || sum != j.Checksum || post("restore", `{"Confirm":true}`) != 400 {
+		t.Fatal("replacement lost the original permissions, changed the result or allowed restore")
+	}
+}
+
+func TestRecoverReplacementWithoutBackup(t *testing.T) {
+	for _, tc := range []struct{ phase, status string }{
+		{"published", "replaced"}, {"staged", "ready"}, {"changed result", "interrupted"},
+	} {
+		t.Run(tc.phase, func(t *testing.T) {
+			a := fixture(t)
+			j := ready(t, a, "mp4")
+			must(t, a.prepare(j, "replace-permanently"))
+			must(t, a.install(*j))
+			if tc.phase == "staged" {
+				must(t, moveNew(j.FinalPath, j.Temp))
+			}
+			if tc.phase == "changed result" {
+				info, e := os.Stat(j.FinalPath)
+				must(t, e)
+				must(t, moveNew(j.FinalPath, j.FinalPath+".test"))
+				must(t, stageFile(j.Result.Path, j.FinalPath, info.Mode(), info.ModTime()))
+			}
+			reopened, e := openApp(a.media, a.out, a.data)
+			must(t, e)
+			defer reopened.db.Close()
+			reopened.recoverJobs()
+			got := reopened.jobs[j.ID]
+			if got.Status != tc.status || exists(a.backupDir()) || !got.Result.valid(a.out) {
+				t.Fatal(got.Status, got.Log)
+			}
+			if tc.phase == "staged" && (got.DiscardOriginal || !got.Source.valid(a.media)) {
+				t.Fatal("interrupted replacement did not restore the original")
+			}
+			if exists(j.parkedPath()) != (tc.phase == "changed result") {
+				t.Fatal("parked original was lost or left behind")
+			}
+		})
+	}
+}
+
 func setTestReadACL(t *testing.T, path string) []byte {
 	t.Helper()
 	// Linux POSIX ACL xattr, with a named user and a group mask.
@@ -271,7 +432,7 @@ func TestReplaceAndRestorePermissions(t *testing.T) {
 			t.Fatalf("%s: permissions = %+v, want %+v", path, got, want)
 		}
 	}
-	must(t, a.prepare(j, false))
+	must(t, a.prepare(j, "replace"))
 	a.swap(*j, false)
 	if j.Status != "replaced" {
 		t.Fatal(j.Status, j.Log)
@@ -281,7 +442,7 @@ func TestReplaceAndRestorePermissions(t *testing.T) {
 	must(t, e)
 	defer reopened.db.Close()
 	j = reopened.jobs[j.ID]
-	must(t, reopened.prepare(j, true))
+	must(t, reopened.prepare(j, "restore"))
 	reopened.swap(*j, true)
 	if j.Status != "restored" {
 		t.Fatal(j.Status, j.Log)
@@ -291,13 +452,13 @@ func TestReplaceAndRestorePermissions(t *testing.T) {
 func TestRestoreRefusesUnwritableACL(t *testing.T) {
 	a := fixture(t)
 	j := ready(t, a, "mov")
-	must(t, a.prepare(j, false))
+	must(t, a.prepare(j, "replace"))
 	a.swap(*j, false)
 	if j.Status != "replaced" {
 		t.Fatal(j.Status, j.Log)
 	}
 	j.OriginalPermissions.ACL = map[string][]byte{"system.posix_acl_access": {1}}
-	must(t, a.prepare(j, true))
+	must(t, a.prepare(j, "restore"))
 	a.swap(*j, true)
 	if j.Status != "replaced" || !a.backupOK(*j) || !matches(a.media, j.FinalPath, j.FinalID) ||
 		exists(j.Source.Path) || !strings.Contains(j.Log, "无法保留原片权限") {
@@ -308,7 +469,7 @@ func TestRefuseUnsafeChanges(t *testing.T) {
 	a := fixture(t)
 	j := ready(t, a, "mkv")
 	colliding := sample(t, filepath.Join(a.media, "假日 01.mp4"), "other")
-	if a.prepare(j, false) == nil || !colliding.valid(a.media) {
+	if a.prepare(j, "replace") == nil || !colliding.valid(a.media) {
 		t.Fatal("would overwrite another file")
 	}
 	must(t, os.Remove(colliding.Path))
@@ -316,7 +477,7 @@ func TestRefuseUnsafeChanges(t *testing.T) {
 	must(t, e)
 	must(t, os.WriteFile(j.Source.Path, []byte("edited"), 0644))
 	must(t, os.Chtimes(j.Source.Path, info.ModTime(), info.ModTime()))
-	must(t, a.prepare(j, false))
+	must(t, a.prepare(j, "replace"))
 	a.swap(*j, false)
 	if j.Status != "ready" || exists(j.Backup) || !strings.Contains(j.Log, "原片内容已变更") {
 		t.Fatal("silent content change not detected")

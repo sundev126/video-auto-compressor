@@ -16,6 +16,9 @@ function statusLabel(job: Job) {
   }
   return label[job.Status]
 }
+function hasBackup(job: Job) {
+  return !!job.Backup && !job.PermanentDeletion && ['replaced', 'source-deleted'].includes(job.Status)
+}
 async function act(j: Job, action: string) {
   if (action === 'cancel' && !(await ask('取消任务？', j.Source.Name, '取消任务'))) return
   if (
@@ -27,8 +30,19 @@ async function act(j: Job, action: string) {
     ))
   )
     return
+  if (
+    action === 'clean-backup' &&
+    !(await ask(
+      '清理备份源文件？',
+      '将永久删除备份 ' + j.Backup + '。清理后无法通过 VAC 恢复原片。',
+      '清理备份',
+      '#b42318',
+    ))
+  )
+    return
   if (action === 'restore' && !(await ask('恢复原片？', '将用备份恢复 ' + j.Source.Path, '恢复'))) return
-  if ((await s.post('job/' + j.ID + '/' + action, { Confirm: true })) && action === 'restore') {
+  const feedback = action === 'clean-backup' ? '已清理原片备份' : ''
+  if ((await s.post('job/' + j.ID + '/' + action, { Confirm: true }, feedback)) && action === 'restore') {
     s.showSubmittedTasks((task) => task.ID === j.ID)
   }
 }
@@ -74,7 +88,7 @@ async function act(j: Job, action: string) {
     <p v-if="j.Status === 'replaced' || j.Status === 'source-deleted'" class="path">
       <template v-if="j.SourceDeletion">{{ j.Source.Path }}</template>
       <template v-else>{{ j.FinalPath }} · {{ size(j.Result.Size) }}</template><br />{{
-        j.PermanentDeletion ? '无备份，无法恢复' :
+        j.PermanentDeletion || j.DiscardOriginal ? '原片已永久删除，无法恢复' :
           j.Backup ? '备份保留至 ' + new Date(j.Expires * 1000).toLocaleDateString() : '备份已清理'
       }}
       <template v-if="j.Backup"><br />原片备份 {{ j.Backup }}</template>
@@ -92,11 +106,14 @@ async function act(j: Job, action: string) {
       <button v-if="['failed', 'cancelled'].includes(j.Status)" class="link" @click="act(j, 'retry')">
         重新开始
       </button>
+      <button v-if="hasBackup(j)" class="link error" :disabled="s.busy" @click="act(j, 'clean-backup')">
+        清理备份源文件
+      </button>
       <button v-if="j.Status === 'replaced' && !j.OutputRemoved" class="link" @click="act(j, 'clean')">
         清理输出副本
       </button>
       <button
-        v-if="['replaced', 'source-deleted'].includes(j.Status) && !j.PermanentDeletion && j.Backup"
+        v-if="hasBackup(j)"
         class="link"
         :disabled="s.busy || s.state?.readonly"
         @click="act(j, 'restore')"

@@ -27,7 +27,8 @@ function toggle(k: string) {
 function seek() {
   if (player.value) player.value.currentTime = Math.min(time.value, player.value.duration)
 }
-async function replace(j: Job) {
+async function replace(j: Job, discardOriginal = false) {
+  if (s.busy || s.state?.readonly) return
   const larger = j.Result.Size > j.Source.Size
   if (
     larger &&
@@ -38,25 +39,28 @@ async function replace(j: Job) {
     ))
   )
     return
-  if (
-    !(await ask(
-      '确认已检查画面和声音？',
-      '将替换 ' +
-        j.Source.Path +
-        '，扩展名为 .' +
-        j.Options.Format +
-        '。原片备份保存到 ' +
+  const message = '将替换 ' + j.Source.Path + '，扩展名为 .' + j.Options.Format + '。'
+  const confirmed = discardOriginal
+    ? await ask(
+        '替换并删除源文件？',
+        message + '替换成功后将永久删除原片，无法通过 VAC 恢复。',
+        '确认替换并删除',
+        '#b42318',
+      )
+    : await ask(
+        '确认已检查画面和声音？',
+        message + '原片备份保存到 ' +
         s.state!.out +
         '/.vac-backup，保留 ' +
         s.state!.config.BackupDays +
         ' 天。',
-      '确认替换',
-    ))
-  )
-    return
+        '确认替换',
+      )
+  if (!confirmed) return
+  const action = discardOriginal ? 'replace-permanently' : 'replace'
   if (
     await s.post(
-      'job/' + j.ID + '/replace',
+      'job/' + j.ID + '/' + action,
       { Confirm: true, AllowLarger: larger },
       '已提交替换',
     )
@@ -165,6 +169,14 @@ async function remove(j: Job) {
       </div>
       <button class="primary w-full" :disabled="s.busy || s.state!.readonly" @click="replace(item)">
         {{ s.state!.readonly ? '源目录只读' : '替换源文件' }}
+      </button>
+      <button
+        type="button"
+        class="link error w-full mt-2"
+        :disabled="s.busy || s.state!.readonly"
+        @click="replace(item, true)"
+      >
+        替换并删除源文件
       </button>
     </div></Popup
   >

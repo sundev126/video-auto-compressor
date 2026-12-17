@@ -80,6 +80,7 @@ export interface Job {
   OutputRemoved: boolean
   SourceDeletion?: boolean
   PermanentDeletion?: boolean
+  DiscardOriginal?: boolean
   Rate: number
   Order: number
 }

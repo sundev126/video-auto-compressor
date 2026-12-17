@@ -163,11 +163,11 @@ func TestDeleteBackupAndRestore(t *testing.T) {
 		t.Fatal("backup outside the managed output directory")
 	}
 	sample(t, v.Path, "new file")
-	if a.prepare(j, true) == nil || !a.backupOK(*j) {
+	if a.prepare(j, "restore") == nil || !a.backupOK(*j) {
 		t.Fatal("restore accepted an occupied path")
 	}
 	must(t, os.Remove(v.Path))
-	must(t, a.prepare(j, true))
+	must(t, a.prepare(j, "restore"))
 	a.swap(*j, true)
 	if j.Status != "restored" || exists(backup) || !v.valid(a.media) {
 		t.Fatal(j.Status, j.Log)
@@ -209,7 +209,7 @@ func TestDeleteBackupRecovery(t *testing.T) {
 			if got.Status != "source-deleted" || exists(v.Path) || exists(j.parkedPath()) || !reopened.backupOK(*got) {
 				t.Fatal(got.Status, got.Log)
 			}
-			must(t, reopened.prepare(got, true))
+			must(t, reopened.prepare(got, "restore"))
 			must(t, reopened.restoreDeletedSource(*got))
 			again, e := openApp(a.media, a.out, a.data)
 			must(t, e)
@@ -235,7 +235,7 @@ func TestDeleteBackupTamperAndExpiry(t *testing.T) {
 	must(t, e)
 	must(t, os.WriteFile(backup, []byte("tampered"), 0600))
 	must(t, os.Chtimes(backup, info.ModTime(), info.ModTime()))
-	must(t, a.prepare(j, true))
+	must(t, a.prepare(j, "restore"))
 	a.swap(*j, true)
 	if j.Status != "source-deleted" || exists(v.Path) || !strings.Contains(j.Log, "校验失败") {
 		t.Fatal(j.Status, j.Log)

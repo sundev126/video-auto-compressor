@@ -26,7 +26,9 @@ type Job struct {
 	OriginalPermissions                                                          *filePermissions `json:",omitempty"`
 	SourceDeletion                                                               bool             `json:",omitempty"`
 	PermanentDeletion                                                            bool             `json:",omitempty"`
+	DiscardOriginal                                                              bool             `json:",omitempty"`
 	DeleteFileKey                                                                string           `json:",omitempty"`
+	FinalFileKey                                                                 string           `json:",omitempty"`
 	OutputRemoved                                                                bool
 	cancel                                                                       context.CancelFunc
 }
@@ -356,6 +358,17 @@ func (a *App) action(c *gin.Context) {
 			return
 		}
 		j.OutputRemoved = true
+	case "clean-backup":
+		if !req.Confirm {
+			fail(c, "请确认清理原片备份")
+			return
+		}
+		if e := a.cleanBackup(j); e != nil {
+			fail(c, e)
+			return
+		}
+		c.Status(204)
+		return
 	case "delete":
 		if !req.Confirm || j.Status != "ready" || !j.Result.valid(a.out) {
 			fail(c, "结果已变化或未确认")
@@ -366,16 +379,16 @@ func (a *App) action(c *gin.Context) {
 			return
 		}
 		j.Status = "deleted"
-	case "replace", "restore":
+	case "replace", "replace-permanently", "restore":
 		if !req.Confirm {
 			fail(c, "请确认操作")
 			return
 		}
-		if action == "replace" && j.Result.Size > j.Source.Size && !req.AllowLarger {
+		if action != "restore" && j.Result.Size > j.Source.Size && !req.AllowLarger {
 			fail(c, "输出比原片更大，需额外确认")
 			return
 		}
-		if e := a.prepare(j, action == "restore"); e != nil {
+		if e := a.prepare(j, action); e != nil {
 			fail(c, e)
 			return
 		}

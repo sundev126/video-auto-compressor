@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -81,13 +82,23 @@ func (a *App) backupDir() string         { return filepath.Join(a.out, ".vac-bac
 func (a *App) outputBackup(j Job) bool {
 	return j.Backup == filepath.Join(a.backupDir(), j.ID+filepath.Ext(j.Source.Path))
 }
-func (a *App) backupOK(j Job) bool {
+func (a *App) backupVersion(j Job) (root, path, id string) {
 	if a.outputBackup(j) {
-		return j.BackupID != "" && matches(a.out, j.Backup, j.BackupID)
+		return a.out, j.Backup, j.BackupID
 	}
 	legacy := filepath.Join(filepath.Dir(j.Source.Path), ".vac-backup", j.ID+filepath.Ext(j.Source.Path))
+	if j.Backup == legacy {
+		return a.media, j.Source.Path, j.Source.ID
+	}
+	return "", "", ""
+}
+func (a *App) backupOK(j Job) bool {
+	root, path, id := a.backupVersion(j)
+	if id == "" {
+		return false
+	}
 	info, e := os.Lstat(j.Backup)
-	return j.Backup == legacy && e == nil && info.Mode().IsRegular() && safe(a.media, j.Backup) && identity(j.Source.Path, info) == j.Source.ID
+	return e == nil && info.Mode().IsRegular() && safe(root, j.Backup) && identity(path, info) == id
 }
 func (j Job) parkedPath() string        { return filepath.Join(filepath.Dir(j.Temp), ".vac-previous-"+j.ID) }
 func (a *App) backupStage(j Job) string { return filepath.Join(a.backupDir(), ".vac-copy-"+j.ID) }
@@ -131,7 +142,8 @@ func (a *App) publishBackup(j Job) error {
 	return syncDir(a.out)
 }
 
-func (a *App) prepare(j *Job, restore bool) error {
+func (a *App) prepare(j *Job, action string) error {
+	restore := action == "restore"
 	if j.SourceDeletion {
 		if !restore {
 			return errors.New("删除记录只能恢复原片")
@@ -171,7 +183,11 @@ func (a *App) prepare(j *Job, restore bool) error {
 		if n := free(dir); n >= 0 && n < j.Result.Size {
 			return errors.New("源目录空间不足，无法安全复制")
 		}
-		if e := a.assignOutputBackup(j); e != nil {
+		j.DiscardOriginal = action == "replace-permanently"
+		if j.DiscardOriginal {
+			j.Backup, j.BackupID, j.Expires, j.OriginalPermissions = "", "", 0, nil
+		} else if e := a.assignOutputBackup(j); e != nil {
+			*j = before
 			return e
 		}
 		j.FinalID = ""
@@ -179,7 +195,7 @@ func (a *App) prepare(j *Job, restore bool) error {
 		j.FinalPath = dest
 	}
 	j.Temp = filepath.Join(dir, ".vac-swap-"+j.ID)
-	if exists(j.Temp) || (a.outputBackup(*j) && exists(j.parkedPath())) {
+	if exists(j.Temp) || ((j.DiscardOriginal || a.outputBackup(*j)) && exists(j.parkedPath())) {
 		*j = before
 		return errors.New("存在未清理的临时文件，请检查源目录")
 	}
@@ -246,51 +262,60 @@ func (a *App) install(j Job) error {
 	if e = stage(j.Result.Path, j.Temp, 0600); e != nil {
 		return e
 	}
-	backupStage := a.backupStage(j)
-	if !safe(a.out, filepath.Dir(backupStage)) {
-		return errors.New("输出下的备份目录路径异常")
-	}
-	if e = stageFile(j.Source.Path, backupStage, info.Mode(), info.ModTime()); e != nil {
-		return e
-	}
-	backupSum, e := checksum(backupStage)
-	if e != nil || backupSum != j.SourceHash {
-		return errors.New("原片备份校验失败")
-	}
-	if !j.Result.valid(a.out) || !j.Source.valid(a.media) {
-		return errors.New("复制校验失败或文件已变更")
-	}
 	tmp, e := verifyMediaStage(j.Temp, j.Checksum, &permissions)
 	if e != nil {
 		return e
 	}
-	backupInfo, e := os.Stat(backupStage)
-	if e != nil {
-		return e
+	if !j.DiscardOriginal {
+		backupStage := a.backupStage(j)
+		if !safe(a.out, filepath.Dir(backupStage)) {
+			return errors.New("输出下的备份目录路径异常")
+		}
+		if e = stageFile(j.Source.Path, backupStage, info.Mode(), info.ModTime()); e != nil {
+			return e
+		}
+		backupSum, e := checksum(backupStage)
+		if e != nil || backupSum != j.SourceHash {
+			return errors.New("原片备份校验失败")
+		}
+		backupInfo, e := os.Stat(backupStage)
+		if e != nil {
+			return e
+		}
+		j.BackupID = identity(j.Backup, backupInfo)
+	}
+	if !j.Result.valid(a.out) || !j.Source.valid(a.media) {
+		return errors.New("复制校验失败或文件已变更")
 	}
 	// Persist the staged identity before moving either file, so restart can
 	// distinguish a completed rename from an unrelated file at the same path.
 	a.Lock()
 	p := a.jobs[j.ID]
 	p.FinalID = identity(j.FinalPath, tmp)
-	j.BackupID = identity(j.Backup, backupInfo)
 	p.BackupID = j.BackupID
-	p.OriginalPermissions = &permissions
+	if j.DiscardOriginal {
+		p.DeleteFileKey, p.FinalFileKey = fileKey(info), fileKey(tmp)
+	} else {
+		p.OriginalPermissions = &permissions
+	}
 	e = a.save(p.ID, p)
 	a.Unlock()
 	if e != nil {
 		return e
 	}
-	if e = a.publishBackup(j); e != nil {
-		return e
-	}
-	if !a.backupOK(j) || !j.Source.valid(a.media) {
-		return errors.New("备份校验失败")
+	if !j.DiscardOriginal {
+		if e = a.publishBackup(j); e != nil {
+			return e
+		}
+		if !a.backupOK(j) {
+			return errors.New("备份校验失败")
+		}
 	}
 	current, e := readPermissions(source)
 	currentInfo, statErr := os.Lstat(j.Source.Path)
-	if e != nil || statErr != nil || !os.SameFile(info, currentInfo) || !permissions.equal(current) {
-		return errors.New("原片权限已变更，已取消替换")
+	if e != nil || statErr != nil || !os.SameFile(info, currentInfo) || !permissions.equal(current) ||
+		info.Sys().(*syscall.Stat_t).Ctim != currentInfo.Sys().(*syscall.Stat_t).Ctim || !j.Source.valid(a.media) {
+		return errors.New("原片或权限已变更，已取消替换")
 	}
 	return j.publish(j.Source.Path, j.FinalPath)
 }
@@ -376,6 +401,7 @@ func removeTemporary(root, path string) error {
 
 func (a *App) reconcileOutputSwap(j *Job) error {
 	restore := j.Status == "restoring"
+	discard := !restore && j.DiscardOriginal
 	from, to, oldID, newID := j.Source.Path, j.FinalPath, j.Source.ID, j.FinalID
 	if restore {
 		from, to, oldID, newID = to, from, newID, j.RestoreID
@@ -383,21 +409,40 @@ func (a *App) reconcileOutputSwap(j *Job) error {
 	parked := j.parkedPath()
 	info, e := os.Lstat(parked)
 	parkedExists := !os.IsNotExist(e)
-	if parkedExists && (e != nil || !info.Mode().IsRegular() || !safe(a.media, parked) || identity(from, info) != oldID) {
+	if parkedExists && (e != nil || !info.Mode().IsRegular() || !safe(a.media, parked) ||
+		identity(from, info) != oldID || (discard && fileKey(info) != j.DeleteFileKey)) {
 		return errors.New("暂存的文件已变更")
 	}
 	committed := newID != "" && !exists(j.Temp) && matches(a.media, to, newID)
 	if committed {
-		if (!restore || exists(j.Backup)) && !a.backupOK(*j) {
+		if !discard && (!restore || exists(j.Backup)) && !a.backupOK(*j) {
 			return errors.New("备份不可用或已变更")
 		}
 		// The new media path must be durable before dropping the previous file.
 		if e := syncDir(filepath.Dir(to)); e != nil {
 			return e
 		}
+		if discard {
+			final, e := os.Lstat(to)
+			if e != nil || !final.Mode().IsRegular() || fileKey(final) != j.FinalFileKey ||
+				identity(to, final) != newID || !safe(a.media, to) || (from != to && exists(from)) {
+				return errors.New("成片或原路径已变更，已保留暂存的原片")
+			}
+			if parkedExists {
+				current, e := os.Lstat(parked)
+				if e != nil || !os.SameFile(info, current) || identity(from, current) != oldID || !safe(a.media, parked) {
+					return errors.New("暂存的原片已变更，已停止删除")
+				}
+			}
+		}
 		if parkedExists {
 			if e := os.Remove(parked); e != nil {
 				return e
+			}
+			if discard {
+				if e := syncDir(filepath.Dir(to)); e != nil {
+					return e
+				}
 			}
 		}
 	} else {
@@ -416,7 +461,10 @@ func (a *App) reconcileOutputSwap(j *Job) error {
 	if e := removeTemporary(a.media, j.Temp); e != nil {
 		return e
 	}
-	if e := removeTemporary(a.out, a.backupStage(*j)); e != nil {
+	if discard {
+		j.DiscardOriginal = committed
+		j.DeleteFileKey, j.FinalFileKey = "", ""
+	} else if e := removeTemporary(a.out, a.backupStage(*j)); e != nil {
 		return e
 	}
 	if (committed && !restore) || (!committed && restore) {
@@ -459,7 +507,7 @@ func (a *App) reconcile(j *Job) {
 		j.Status = "interrupted"
 		return
 	}
-	if a.outputBackup(*j) {
+	if j.DiscardOriginal || a.outputBackup(*j) {
 		if e := a.reconcileOutputSwap(j); e != nil {
 			j.Status = "interrupted"
 			j.Log += fmt.Sprintf("替换或恢复未完成，已保留现存文件：%v；请检查 %s、%s 和 %s\n",
@@ -524,6 +572,64 @@ func (a *App) cleanup() {
 		time.Sleep(time.Hour)
 	}
 }
+
+// Called with a.Lock held so a restore cannot start during cleanup.
+func (a *App) cleanBackup(j *Job) error {
+	if j.Backup == "" || j.PermanentDeletion || (j.Status != "replaced" && j.Status != "source-deleted") {
+		return errors.New("当前记录没有可清理的原片备份")
+	}
+	root, path, id := a.backupVersion(*j)
+	parent, name := filepath.Split(j.Backup)
+	parent = filepath.Clean(parent)
+	if id == "" || !safe(root, parent) {
+		return errors.New("原片备份路径异常")
+	}
+	relative, e := filepath.Rel(root, parent)
+	if e != nil {
+		return e
+	}
+	storage, e := os.OpenRoot(root)
+	if e != nil {
+		return e
+	}
+	defer storage.Close()
+	dir, e := storage.OpenRoot(relative)
+	if e != nil {
+		return e
+	}
+	defer dir.Close()
+	f, e := dir.Open(".")
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	info, e := dir.Lstat(name)
+	if e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	if e == nil {
+		if !info.Mode().IsRegular() || identity(path, info) != id || !safe(root, j.Backup) {
+			return errors.New("原片备份已变更，请检查备份文件")
+		}
+		if e := unix.Unlinkat(int(f.Fd()), name, 0); e != nil && !errors.Is(e, unix.ENOENT) {
+			return e
+		}
+	}
+	if e := f.Sync(); e != nil {
+		return e
+	}
+
+	// Missing files can be reconciled on retry if an earlier unlink succeeded.
+	next := *j
+	next.Backup, next.BackupID, next.Expires, next.OriginalPermissions = "", "", 0, nil
+	if e := a.save(j.ID, &next); e != nil {
+		return e
+	}
+	*j = next
+	a.notify()
+	return nil
+}
+
 func (a *App) cleanupExpiredBackups(now time.Time) {
 	a.Lock()
 	defer a.Unlock()
@@ -533,14 +639,8 @@ func (a *App) cleanupExpiredBackups(now time.Time) {
 		}
 		replaced := j.Status == "replaced" && matches(a.media, j.FinalPath, j.FinalID)
 		deleted := j.Status == "source-deleted" && safe(a.media, filepath.Dir(j.Source.Path)) && !exists(j.Source.Path)
-		if (!replaced && !deleted) || !a.backupOK(*j) {
-			continue
-		}
-		if os.Remove(j.Backup) == nil {
-			j.Backup, j.BackupID = "", ""
-			j.OriginalPermissions = nil
-			a.save(j.ID, j)
-			a.notify()
+		if replaced || deleted {
+			_ = a.cleanBackup(j)
 		}
 	}
 }

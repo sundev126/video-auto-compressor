@@ -223,6 +223,7 @@ func (a *App) state(c *gin.Context) {
 		view := *j
 		view.OriginalPermissions = nil
 		view.DeleteFileKey = ""
+		view.FinalFileKey = ""
 		jobs = append(jobs, &view)
 		if j.Status == "replaced" {
 			hidden[j.Source.ID] = true
