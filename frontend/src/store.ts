@@ -183,16 +183,25 @@ async function request(path: string, body?: unknown) {
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || '请求失败，请检查服务')
   return r.status === 204 ? null : r.json()
 }
+type TaskTab = 'current' | 'failed' | 'completed'
+
 export const useStore = defineStore('vac', () => {
   const state = ref<State>(),
     offline = ref(false),
     page = ref(0),
+    taskTab = ref<TaskTab>('current'),
     busy = ref(false)
   const jobs = computed(() => state.value?.jobs ?? [])
   const active = computed(() =>
     jobs.value
       .filter((j) => ['queued', 'running', 'checking', 'replacing', 'restoring', 'delete-queued', 'deleting', 'purging'].includes(j.Status))
       .sort((a, b) => Number(a.Status === 'queued') - Number(b.Status === 'queued') || a.Order - b.Order),
+  )
+  const failed = computed(() =>
+    jobs.value.filter((j) => ['failed', 'delete-failed', 'cancelled', 'interrupted'].includes(j.Status)),
+  )
+  const completed = computed(() =>
+    jobs.value.filter((j) => ['replaced', 'restored', 'source-deleted', 'deleted', 'archived'].includes(j.Status)),
   )
   const review = computed(() => jobs.value.filter((j) => j.Status === 'ready'))
   const hw = computed(() => state.value?.hardware)
@@ -236,9 +245,20 @@ export const useStore = defineStore('vac', () => {
       busy.value = false
     }
   }
-  function navigate(to: number) {
+  function navigate(to: number, tab: TaskTab = 'current') {
     page.value = to
+    if (to === 1) taskTab.value = tab
     window.scrollTo(0, 0)
   }
-  return { state, offline, page, busy, jobs, active, review, hw, hwName, connect, refresh, post, navigate }
+  function showSubmittedTasks(matches: (job: Job) => boolean) {
+    if (active.value.some(matches)) navigate(1)
+    else if (failed.value.some(matches)) navigate(1, 'failed')
+    else if (completed.value.some(matches)) navigate(1, 'completed')
+    else if (review.value.some(matches)) navigate(2)
+    else navigate(1)
+  }
+  return {
+    state, offline, page, taskTab, busy, jobs, active, failed, completed, review, hw, hwName,
+    connect, refresh, post, navigate, showSubmittedTasks,
+  }
 })

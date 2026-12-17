@@ -1,17 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { Layers } from 'lucide-vue-next'
 import { useStore, ask, label, size, duration, engine, type Job } from './store'
-const props = defineProps<{ history: boolean }>()
 const s = useStore()
-const all = ref(false)
-const list = computed(() =>
-  props.history
-    ? s.jobs
-    : all.value
-      ? s.jobs.filter((j) => ['failed', 'delete-failed', 'cancelled', 'interrupted'].includes(j.Status))
-      : s.active,
-)
+const tabs = computed(() => ({
+  current: { label: `当前任务 (${s.active.length})`, empty: '暂无任务', jobs: s.active },
+  failed: { label: '失败与取消', empty: '暂无失败或取消的任务', jobs: s.failed },
+  completed: { label: '已完成', empty: '暂无已完成的任务', jobs: s.completed },
+}))
+const selected = computed(() => tabs.value[s.taskTab])
 function statusLabel(job: Job) {
   if (job.PermanentDeletion) {
     if (job.Status === 'source-deleted') return '已永久删除'
@@ -31,20 +28,30 @@ async function act(j: Job, action: string) {
   )
     return
   if (action === 'restore' && !(await ask('恢复原片？', '将用备份恢复 ' + j.Source.Path, '恢复'))) return
-  await s.post('job/' + j.ID + '/' + action, { Confirm: true })
+  if ((await s.post('job/' + j.ID + '/' + action, { Confirm: true })) && action === 'restore') {
+    s.showSubmittedTasks((task) => task.ID === j.ID)
+  }
 }
 </script>
 <template>
-  <div v-if="!history" class="segment">
-    <button :class="{ on: !all }" @click="all = false">当前任务 ({{ s.active.length }})</button
-    ><button :class="{ on: all }" @click="all = true">失败与取消</button>
+  <div class="segment" role="group" aria-label="任务分类">
+    <button
+      v-for="(tab, key) in tabs"
+      :key="key"
+      type="button"
+      :class="{ on: s.taskTab === key }"
+      :aria-pressed="s.taskTab === key"
+      @click="s.taskTab = key"
+    >
+      {{ tab.label }}
+    </button>
   </div>
-  <div v-if="!list.length" class="card empty">
+  <div v-if="!selected.jobs.length" class="card empty">
     <Layers />
-    <h3>暂无{{ history ? '历史记录' : '任务' }}</h3>
+    <h3>{{ selected.empty }}</h3>
     <button class="secondary" @click="s.navigate(0)">前往视频库</button>
   </div>
-  <article v-for="j in list" :key="j.ID" class="card blockcard">
+  <article v-for="j in selected.jobs" :key="j.ID" class="card blockcard">
     <div class="flex justify-between gap-2 items-start">
       <h3 class="path">{{ j.Source.Name }}</h3>
       <span class="badge" :class="{ error: ['failed', 'delete-failed', 'interrupted'].includes(j.Status) }">{{
@@ -96,8 +103,6 @@ async function act(j: Job, action: string) {
       >
         恢复原片
       </button>
-      <button v-if="j.Status === 'ready'" class="link" @click="s.navigate(2)">前往验收</button>
     </div>
   </article>
-  <button v-if="!history" class="link" @click="s.navigate(4)">查看历史记录 →</button>
 </template>

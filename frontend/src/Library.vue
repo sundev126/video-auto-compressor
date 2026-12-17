@@ -74,13 +74,14 @@ async function deleteVideos(videos: Video[]) {
   if (!(await ask(
     '删除视频并保留备份？',
     '将从源目录移除 ' + description + '。原片会备份到 ' + data.value.out +
-      '/.vac-backup，保留 ' + data.value.config.BackupDays + ' 天。可在历史记录恢复。',
+      '/.vac-backup，保留 ' + data.value.config.BackupDays + ' 天。可在任务 → 已完成中恢复。',
     '删除并备份',
   ))) return
-  if (await s.post('videos/delete', { IDs: ids, Confirm: true }, '已提交删除，请在历史记录查看进度')) {
+  const existing = new Set(s.jobs.map((j) => j.ID))
+  if (await s.post('videos/delete', { IDs: ids, Confirm: true }, '已提交删除')) {
     selected.value = selected.value.filter((id) => !ids.includes(id))
     detail.value = undefined
-    s.navigate(4)
+    s.showSubmittedTasks((j) => !existing.has(j.ID) && !!j.SourceDeletion && ids.includes(j.Source.ID))
   }
 }
 async function permanentlyDeleteVideo(video: Video) {
@@ -91,10 +92,11 @@ async function permanentlyDeleteVideo(video: Video) {
     '永久删除',
     '#b42318',
   ))) return
+  const existing = new Set(s.jobs.map((j) => j.ID))
   if (await s.post('videos/delete-permanently', { ID: video.ID, Confirm: true }, '已提交直接删除')) {
     selected.value = selected.value.filter((id) => id !== video.ID)
     detail.value = undefined
-    s.navigate(4)
+    s.showSubmittedTasks((j) => !existing.has(j.ID) && !!j.PermanentDeletion && j.Source.ID === video.ID)
   }
 }
 </script>

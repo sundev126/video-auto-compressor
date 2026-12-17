@@ -58,11 +58,11 @@ async function replace(j: Job) {
     await s.post(
       'job/' + j.ID + '/replace',
       { Confirm: true, AllowLarger: larger },
-      '已提交，请在历史记录查看结果',
+      '已提交替换',
     )
   ) {
-    current.value = ''
-    s.navigate(4)
+    if (!s.review.some((task) => task.ID === j.ID)) current.value = ''
+    s.showSubmittedTasks((task) => task.ID === j.ID)
   }
 }
 async function dismiss(j: Job) {

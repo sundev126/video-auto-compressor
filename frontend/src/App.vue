@@ -7,7 +7,6 @@ import {
   Settings2,
   Cpu,
   RefreshCw,
-  ChevronLeft,
   HardDrive,
   Activity,
 } from 'lucide-vue-next'
@@ -18,7 +17,7 @@ import Review from './Review.vue'
 import Settings from './Settings.vue'
 const s = useStore()
 const tabs = ['视频', '任务', '验收', '设置']
-const titles = ['视频库', '压缩任务', '待验收', '系统设置', '历史记录']
+const titles = ['视频库', '压缩任务', '待验收', '系统设置']
 const icons = [Clapperboard, Layers, PlaySquare, Settings2]
 const counts = computed(() => [0, s.active.length, s.review.length, 0])
 onMounted(s.connect)
@@ -31,7 +30,7 @@ onMounted(s.connect)
       <button
         v-for="(tab, i) in tabs"
         :key="tab"
-        :class="{ on: Math.min(s.page, 3) === i }"
+        :class="{ on: s.page === i }"
         @click="s.navigate(i)"
       >
         <component :is="icons[i]" />{{ tab }}<b v-if="counts[i]">{{ counts[i] }}</b>
@@ -42,10 +41,7 @@ onMounted(s.connect)
     </nav>
     <main>
       <header>
-        <button v-if="s.page === 4" class="icon" aria-label="返回" @click="s.navigate(3)">
-          <ChevronLeft />
-        </button>
-        <img v-else class="smallmark" src="/mark.svg" alt="VAC" />
+        <img class="smallmark" src="/mark.svg" alt="VAC" />
         <h1>{{ titles[s.page] }}</h1>
         <button class="chip ml-auto" @click="s.navigate(3)"><Cpu :size="16" />{{ s.hwName }}</button>
         <button v-if="!s.page" class="icon" @click="s.post('scan', {}, '已请求扫描')" aria-label="扫描目录">
@@ -55,7 +51,7 @@ onMounted(s.connect)
       <p v-if="s.offline" class="warn">连接中断，正在重新连接…</p>
       <p v-if="s.state.issue" class="warn">{{ s.state.issue }}</p>
       <Library v-if="s.page === 0" />
-      <Tasks v-else-if="s.page === 1 || s.page === 4" :key="s.page" :history="s.page === 4" />
+      <Tasks v-else-if="s.page === 1" />
       <Review v-else-if="s.page === 2" />
       <Settings v-else />
       <footer>

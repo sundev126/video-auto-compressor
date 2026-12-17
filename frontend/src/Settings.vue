@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { Switch } from 'vant'
-import { ChevronRight, X } from 'lucide-vue-next'
+import { X } from 'lucide-vue-next'
 import { useStore, engine, type Config } from './store'
 const s = useStore()
 const c = ref<Config>(JSON.parse(JSON.stringify(s.state!.config)))
@@ -67,8 +67,5 @@ const c = ref<Config>(JSON.parse(JSON.stringify(s.state!.config)))
       <button type="button" v-if="c.Preset" class="link" @click="c.Preset = null">重置为均衡预设</button>
     </section>
     <button class="primary w-full" :disabled="s.busy">保存设置</button>
-    <button type="button" class="row w-full mt-4" @click="s.navigate(4)">
-      历史与备份恢复<ChevronRight />
-    </button>
   </form>
 </template>
