@@ -3,31 +3,20 @@ import { computed, ref } from 'vue'
 import { Check, ChevronRight, Download, Image as ImageIcon, Search, X } from 'lucide-vue-next'
 import { Popup, PullRefresh } from 'vant'
 import { size, useStore, type ImageOptions, type Video } from './store'
+import ListPager from './ListPager.vue'
+import { useMediaLibrary } from './mediaLibrary'
 
 const s = useStore()
 const data = computed(() => s.state!)
-const selected = ref(new Set<string>())
 const search = ref('')
 const edit = ref(false)
 const pull = ref(false)
 const preview = ref<Video>()
 const previewFailed = ref(false)
 const options = ref<ImageOptions>({ Format: 'jpeg', Quality: 85, MaxEdge: 0 })
-const list = computed(() => data.value.images.filter((v) => v.Path.toLowerCase().includes(search.value.trim().toLowerCase())))
-const chosen = computed(() => data.value.images.filter((v) => selected.value.has(v.ID)))
-const allSelected = computed(() => list.value.length > 0 && list.value.every((v) => selected.value.has(v.ID)))
+const { list, loading, error, retry, goTo, selected, chosen, choosingAll, toggle, toggleAll,
+  allSelected } = useMediaLibrary('images', computed(() => ({ q: search.value })))
 
-function toggle(id: string) {
-  if (selected.value.has(id)) selected.value.delete(id)
-  else selected.value.add(id)
-}
-function toggleAll() {
-  const clear = allSelected.value
-  for (const img of list.value) {
-    if (clear) selected.value.delete(img.ID)
-    else selected.value.add(img.ID)
-  }
-}
 function open(img: Video) {
   previewFailed.value = false
   preview.value = img
@@ -42,7 +31,7 @@ async function start() {
   const existing = new Set(s.jobs.map((j) => j.ID))
   if (await s.post('images/jobs', { IDs: [...ids], Image: options.value }, '已提交图片压缩')) {
     edit.value = false
-    selected.value.clear()
+    selected.clear()
     s.showSubmittedTasks((j) => !!j.Image && !existing.has(j.ID) && ids.has(j.Source.ID))
   }
 }
@@ -55,10 +44,12 @@ async function start() {
       <button v-if="search" aria-label="清除搜索" @click="search = ''"><X /></button>
     </div>
     <div class="row">
-      <h3>图片文件 <small>{{ list.length }}</small></h3>
-      <button v-if="list.length" class="link" @click="toggleAll">{{ allSelected ? '取消全选' : '全选' }}</button>
+      <h3>图片文件 <small v-if="list">{{ list.total }}</small></h3>
+      <button v-if="list?.total" class="link" :disabled="loading || choosingAll" @click="toggleAll">{{ choosingAll ? '正在选择…' : allSelected ? '取消全选' : '全选' }}</button>
     </div>
-    <div v-if="!list.length" class="empty card">
+    <p v-if="!list && loading" role="status">正在加载图片…</p>
+    <div v-if="error" class="row warn" role="alert">{{ error }}<button class="link" @click="retry++">重试</button></div>
+    <div v-if="list && !list.total" class="empty card">
       <ImageIcon />
       <h3>{{ data.scanning ? '扫描中…' : search ? '暂无匹配图片' : '暂无待压缩图片' }}</h3>
       <template v-if="!search">
@@ -68,13 +59,13 @@ async function start() {
       </template>
     </div>
     <div class="grid gap-3 lg:grid-cols-2">
-      <article v-for="img in list" :key="img.ID" class="card file" :class="{ picked: selected.has(img.ID) }">
+      <article v-for="img in list?.items" :key="img.ID" class="card file" :class="{ picked: selected.has(img.ID) }">
         <button type="button" class="thumbnail" :aria-label="'预览 ' + img.Name" @click="open(img)">
           <ImageIcon />
-          <img loading="lazy" :src="'/api/media/' + img.ID + '/thumb'" alt=""
+          <img loading="lazy" decoding="async" :src="'/api/media/' + img.ID + '/thumb'" alt=""
             @error="($event.target as HTMLImageElement).hidden = true" />
         </button>
-        <button type="button" class="filemain" @click="toggle(img.ID)" :aria-pressed="selected.has(img.ID)">
+        <button type="button" class="filemain" @click="toggle(img)" :aria-pressed="selected.has(img.ID)">
           <div class="min-w-0">
             <h3 class="truncate">{{ img.Name }}</h3>
             <strong>{{ size(img.Size) }}</strong>
@@ -84,6 +75,7 @@ async function start() {
         </button>
       </article>
     </div>
+    <ListPager v-if="list" :page="list.page" :pages="list.pages" :loading="loading" @change="goTo" />
   </PullRefresh>
   <div v-if="chosen.length" class="bar library-actions">
     <strong>已选 {{ chosen.length }} 个</strong>

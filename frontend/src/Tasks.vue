@@ -2,6 +2,8 @@
 import { computed, shallowRef, watch } from 'vue'
 import { Layers, Pause, Play } from 'lucide-vue-next'
 import { useStore, ask, label, size, duration, engine, type Job } from './store'
+import ListPager from './ListPager.vue'
+import { useListPage } from './listPage'
 const s = useStore()
 const completed = shallowRef<Job[]>([])
 watch(
@@ -30,6 +32,8 @@ const tabs = computed(() => ({
   completed: { label: '已完成', empty: '暂无已完成的任务', jobs: completed.value },
 }))
 const selected = computed(() => tabs.value[s.taskTab])
+const { visible, page, pages, goTo } = useListPage(computed(() => selected.value.jobs))
+watch(() => s.taskTab, () => goTo(1))
 const compressionRunning = computed(() => s.active.some((job) => ['running', 'checking'].includes(job.Status)))
 function imageOutput(job: Job) {
   return job.Result.Codec || job.Image?.Format?.toUpperCase() || 'JPEG'
@@ -101,7 +105,7 @@ async function act(j: Job, action: string) {
     <h3>{{ selected.empty }}</h3>
     <button class="secondary" @click="s.navigate(0)">前往视频库</button>
   </div>
-  <article v-for="j in selected.jobs" :key="j.ID" class="card blockcard">
+  <article v-for="j in visible" :key="j.ID" class="card blockcard">
     <div class="flex justify-between gap-2 items-start">
       <h3 class="path">{{ j.Source.Name }}</h3>
       <span class="badge" :class="{ error: ['failed', 'delete-failed', 'interrupted'].includes(j.Status) }">{{
@@ -162,4 +166,5 @@ async function act(j: Job, action: string) {
       </button>
     </div>
   </article>
+  <ListPager :page="page" :pages="pages" @change="goTo" />
 </template>

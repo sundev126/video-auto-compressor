@@ -12,13 +12,14 @@ import {
   X,
 } from 'lucide-vue-next'
 import { Popup, PullRefresh } from 'vant'
-import { useStore, ask, size, duration, defaults, estimate, change, type Video } from './store'
+import { useStore, ask, size, duration, change, type Video } from './store'
 import OptionsPanel from './OptionsPanel.vue'
 import LibraryPreview from './LibraryPreview.vue'
+import ListPager from './ListPager.vue'
+import { useMediaLibrary } from './mediaLibrary'
 const s = useStore()
 const data = computed(() => s.state!)
-const selected = ref<string[]>([]),
-  search = ref(''),
+const search = ref(''),
   sorting = ref('Size'),
   codec = ref(''),
   folder = ref(''),
@@ -28,37 +29,13 @@ const selected = ref<string[]>([]),
   detail = ref<Video>(),
   preview = ref<Video>(),
   pull = ref(false)
-const all = computed(() => data.value.videos.filter((v) => !data.value.ignored[v.ID]))
-const total = computed(() => all.value.reduce((n, v) => n + v.Size, 0))
-const expected = computed(() =>
-  all.value.reduce((n, v) => n + estimate(v, data.value.config.Preset || defaults).size, 0),
-)
-const list = computed(() =>
-  data.value.videos
-    .filter(
-      (v) =>
-        !!data.value.ignored[v.ID] === ignored.value &&
-        v.Path.toLowerCase().includes(search.value.toLowerCase()) &&
-        (!codec.value || v.Codec === codec.value) &&
-        (!folder.value || v.Path.startsWith(folder.value + '/')),
-    )
-    .sort((a, b) => Number(b[sorting.value as keyof Video]) - Number(a[sorting.value as keyof Video])),
-)
-const chosen = computed(() => all.value.filter((v) => selected.value.includes(v.ID)))
-const checked = computed(
-  () => list.value.length > 0 && list.value.every((v) => selected.value.includes(v.ID)),
-)
+const { list, lastSummary: summary, loading, error, retry, goTo, selected, chosen, choosingAll,
+  toggle, toggleAll, allSelected } = useMediaLibrary('videos', computed(() => ({
+  q: search.value, sort: sorting.value, codec: codec.value, folder: folder.value, ignored: ignored.value,
+})))
 function select(v: Video) {
-  if (ignored.value) {
-    detail.value = v
-    return
-  }
-  const i = selected.value.indexOf(v.ID)
-  if (i === -1) selected.value.push(v.ID)
-  else selected.value.splice(i, 1)
-}
-function selectAll() {
-  selected.value = checked.value ? [] : list.value.map((v) => v.ID)
+  if (ignored.value) detail.value = v
+  else toggle(v)
 }
 async function refresh() {
   await s.post('scan')
@@ -69,7 +46,7 @@ async function toggleIgnore(v: Video) {
 }
 async function deleteVideos(videos: Video[]) {
   if (s.busy || data.value.readonly || !videos.length) return
-  const ids = videos.map((v) => v.ID)
+  const ids = new Set(videos.map((v) => v.ID))
   const description = videos.length === 1 ? videos[0].Name : '选中的 ' + videos.length + ' 个视频'
   if (!(await ask(
     '删除视频并保留备份？',
@@ -78,10 +55,10 @@ async function deleteVideos(videos: Video[]) {
     '删除并备份',
   ))) return
   const existing = new Set(s.jobs.map((j) => j.ID))
-  if (await s.post('videos/delete', { IDs: ids, Confirm: true }, '已提交删除')) {
-    selected.value = selected.value.filter((id) => !ids.includes(id))
+  if (await s.post('videos/delete', { IDs: [...ids], Confirm: true }, '已提交删除')) {
+    for (const id of ids) selected.delete(id)
     detail.value = undefined
-    s.showSubmittedTasks((j) => !existing.has(j.ID) && !!j.SourceDeletion && ids.includes(j.Source.ID))
+    s.showSubmittedTasks((j) => !existing.has(j.ID) && !!j.SourceDeletion && ids.has(j.Source.ID))
   }
 }
 async function permanentlyDeleteVideo(video: Video) {
@@ -94,7 +71,7 @@ async function permanentlyDeleteVideo(video: Video) {
   ))) return
   const existing = new Set(s.jobs.map((j) => j.ID))
   if (await s.post('videos/delete-permanently', { ID: video.ID, Confirm: true }, '已提交直接删除')) {
-    selected.value = selected.value.filter((id) => id !== video.ID)
+    selected.delete(video.ID)
     detail.value = undefined
     s.showSubmittedTasks((j) => !existing.has(j.ID) && !!j.PermanentDeletion && j.Source.ID === video.ID)
   }
@@ -110,13 +87,13 @@ async function permanentlyDeleteVideo(video: Video) {
   >
     <div class="overview">
       <div>
-        <span>待压缩视频</span><strong>{{ all.length }} <small>个</small></strong>
+        <span>待压缩视频</span><strong>{{ summary?.count ?? 0 }} <small>个</small></strong>
       </div>
       <div>
-        <span>文件总大小</span><strong>{{ size(total) }}</strong>
+        <span>文件总大小</span><strong>{{ size(summary?.bytes ?? 0) }}</strong>
       </div>
-      <div v-if="total" class="summary">
-        默认参数预计{{ change(total, expected) }} · {{ size(expected) }}
+      <div v-if="summary?.bytes && summary.estimate !== null" class="summary">
+        默认参数预计{{ change(summary.bytes, summary.estimate) }} · {{ size(summary.estimate) }}
       </div>
       <div v-else class="summary">
         监控 {{ data.config.Sources.length }} 个目录 · 大于 {{ size(data.config.Threshold * 1e6) }}
@@ -137,24 +114,27 @@ async function permanentlyDeleteVideo(video: Video) {
     </div>
     <div class="row">
       <h3>
-        {{ ignored ? '已忽略' : '视频文件' }} <small>{{ list.length }}</small>
+        {{ ignored ? '已忽略' : '视频文件' }} <small v-if="list">{{ list.total }}</small>
       </h3>
-      <button v-if="list.length && !ignored" class="link" @click="selectAll">
-        {{ checked ? '取消全选' : '全选' }}</button
+      <button v-if="list?.total && !ignored" class="link" :disabled="loading || choosingAll" @click="toggleAll">
+        {{ choosingAll ? '正在选择…' : allSelected ? '取消全选' : '全选' }}</button
       ><button v-if="ignored" class="link" @click="ignored = false">返回列表</button>
     </div>
-    <div v-if="!list.length" class="empty card">
+    <p v-if="!list && loading" role="status">正在加载视频…</p>
+    <div v-if="error" class="row warn" role="alert">{{ error }}<button class="link" @click="retry++">重试</button></div>
+    <div v-if="list && !list.total" class="empty card">
       <FolderOpen />
-      <h3>{{ data.scanning ? '扫描中…' : all.length || ignored ? '暂无匹配视频' : '暂无待压缩视频' }}</h3>
-      <p v-if="!all.length && !ignored">正在查找大于 {{ size(data.config.Threshold * 1e6) }} 的视频</p>
+      <h3>{{ data.scanning ? '扫描中…' : summary?.count || ignored ? '暂无匹配视频' : '暂无待压缩视频' }}</h3>
+      <p v-if="!summary?.count && !ignored">正在查找大于 {{ size(data.config.Threshold * 1e6) }} 的视频</p>
       <p class="path">{{ data.config.Sources.join('、') }}</p>
       <button class="secondary" @click="s.navigate(3)">监控设置<ChevronRight /></button>
     </div>
     <div class="grid gap-3 lg:grid-cols-2">
-      <article v-for="v in list" :key="v.ID" class="card file" :class="{ picked: selected.includes(v.ID) }">
+      <article v-for="v in list?.items" :key="v.ID" class="card file" :class="{ picked: selected.has(v.ID) }">
         <button type="button" class="thumbnail" :aria-label="'预览 ' + v.Name" @click="preview = v">
           <img
             loading="lazy"
+            decoding="async"
             :src="'/api/media/' + v.ID + '/thumb'"
             alt=""
             @error="($event.target as HTMLElement).hidden = true"
@@ -162,22 +142,23 @@ async function permanentlyDeleteVideo(video: Video) {
           <span class="thumbnail-play" aria-hidden="true"><Play /></span>
           <small aria-hidden="true">{{ duration(v.Duration) }}</small>
         </button>
-        <button type="button" class="filemain" @click="select(v)" :aria-pressed="selected.includes(v.ID)">
+        <button type="button" class="filemain" @click="select(v)" :aria-pressed="selected.has(v.ID)">
           <div class="min-w-0">
             <h3 class="truncate">{{ v.Name }}</h3>
             <strong>{{ size(v.Size) }}</strong>
             <p class="truncate">{{ v.Width }}×{{ v.Height }} · {{ v.Codec }}</p>
           </div>
-          <span v-if="!ignored" class="check"><Check v-if="selected.includes(v.ID)" :size="15" /></span>
+          <span v-if="!ignored" class="check"><Check v-if="selected.has(v.ID)" :size="15" /></span>
         </button>
         <button class="icon more" aria-label="文件详情" @click="detail = v"><MoreHorizontal /></button>
       </article>
     </div>
+    <ListPager v-if="list" :page="list.page" :pages="list.pages" :loading="loading" @change="goTo" />
   </PullRefresh>
   <div v-if="chosen.length" class="bar library-actions">
     <div class="flex items-center gap-2">
       <strong>已选 {{ chosen.length }} 个</strong>
-      <button class="link" @click="selected = []">清空</button>
+      <button class="link" @click="selected.clear()">清空</button>
     </div>
     <div class="flex items-center gap-2 ml-auto">
       <button class="link error" :disabled="s.busy || data.readonly" @click="deleteVideos(chosen)">删除并备份</button>
@@ -212,7 +193,7 @@ async function permanentlyDeleteVideo(video: Video) {
       <label class="row"
         >视频编码<select v-model="codec">
           <option value="">全部</option>
-          <option v-for="c in new Set(data.videos.map((v) => v.Codec))">{{ c }}</option>
+          <option v-for="c in summary?.codecs">{{ c }}</option>
         </select></label
       >
       <label class="row"
@@ -235,7 +216,7 @@ async function permanentlyDeleteVideo(video: Video) {
         class="secondary w-full"
         @click="toggleIgnore(detail)"
       >
-        {{ data.ignored[detail.ID] ? '恢复显示' : '忽略此视频' }}
+        {{ ignored ? '恢复显示' : '忽略此视频' }}
       </button>
       <button
         class="link error w-full mt-2"

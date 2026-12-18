@@ -219,6 +219,9 @@ func (a *App) monitor(ctx context.Context) {
 		}
 		a.Lock()
 		if reflect.DeepEqual(a.cfg, cfg) {
+			if !sameLibraryFiles(a.videos, found) || !sameLibraryFiles(a.images, images) {
+				a.libraryRevision = token()
+			}
 			a.videos = found
 			a.images = images
 			a.scanTime = time.Now().Unix()

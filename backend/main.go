@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,6 +51,8 @@ type App struct {
 	scanTime          int64
 	scanning          bool
 	compressionPaused bool
+	libraryRevision   string
+	libraryHidden     map[string]bool
 	issue             string
 	wake, scan, watch chan struct{}
 	changed           chan struct{}
@@ -128,7 +131,7 @@ func openApp(media, out, data string) (*App, error) {
 	if _, e = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY,v BLOB NOT NULL)"); e != nil {
 		return nil, e
 	}
-	a := &App{db: db, media: media, out: out, data: data,
+	a := &App{db: db, media: media, out: out, data: data, libraryRevision: token(),
 		cfg:  Config{Sources: []string{media}, Output: out, Threshold: 1000, Recursive: true, Watch: true, Interval: 10, Stable: 60, Parallel: 1, Threads: 2, BackupDays: 7},
 		jobs: map[string]*Job{}, videos: map[string]Video{}, images: map[string]Video{}, ignored: map[string]bool{},
 		wake: make(chan struct{}, 1), scan: make(chan struct{}, 1), watch: make(chan struct{}, 1), changed: make(chan struct{})}
@@ -220,54 +223,46 @@ func (a *App) validate(c *Config) error {
 func fail(c *gin.Context, err any) { c.JSON(400, gin.H{"error": fmt.Sprint(err)}) }
 func (a *App) state(c *gin.Context) {
 	a.Lock()
-	defer a.Unlock()
-	jobs := []*Job{}
-	videos := []Video{}
-	images := []Video{}
-	hidden := map[string]bool{}
+	hidden := a.updateLibraryRevision()
+	jobs := make([]*Job, 0, len(a.jobs))
 	for _, j := range a.jobs {
 		view := *j
 		view.OriginalPermissions = nil
 		view.DeleteFileKey = ""
 		view.FinalFileKey = ""
 		jobs = append(jobs, &view)
-		if j.Status == "replaced" {
-			hidden[j.Source.ID] = true
-			hidden[j.FinalID] = true
-		}
-		if j.Status == "source-deleted" {
-			if v, present := a.videos[j.Source.ID]; present && !exists(v.Path) {
-				hidden[v.ID] = true
+	}
+	config := a.cfg
+	videos, images, ignored := a.videos, a.images, a.ignored
+	state := gin.H{"config": config, "media": a.media, "out": a.out, "hardware": a.hardware,
+		"issue": a.issue, "scanning": a.scanning, "scanTime": a.scanTime, "compressionPaused": a.compressionPaused,
+		"libraryRevision": a.libraryRevision}
+	a.Unlock()
+
+	if c.Query("compact") != "1" {
+		visibleVideos, visibleImages := []Video{}, []Video{}
+		for id, v := range videos {
+			if !hidden[id] {
+				visibleVideos = append(visibleVideos, v)
 			}
 		}
-		if j.active() || j.Status == "ready" {
-			hidden[j.Source.ID] = true
+		for id, img := range images {
+			if !hidden[id] {
+				visibleImages = append(visibleImages, img)
+			}
 		}
+		sortLibrary(visibleVideos, "Size")
+		sortLibrary(visibleImages, "Size")
+		state["videos"], state["images"], state["ignored"] = visibleVideos, visibleImages, ignored
 	}
-	for _, v := range a.videos {
-		if !hidden[v.ID] {
-			videos = append(videos, v)
-		}
-	}
-	for _, img := range a.images {
-		if !hidden[img.ID] {
-			images = append(images, img)
-		}
-	}
-	sort.Slice(videos, func(i, j int) bool { return videos[i].Size > videos[j].Size })
-	sort.Slice(images, func(i, j int) bool {
-		if images[i].Size == images[j].Size {
-			return images[i].Path < images[j].Path
-		}
-		return images[i].Size > images[j].Size
-	})
 	sort.Slice(jobs, func(i, j int) bool {
 		if jobs[i].Created == jobs[j].Created {
 			return jobs[i].ID < jobs[j].ID
 		}
 		return jobs[i].Created > jobs[j].Created
 	})
-	c.JSON(200, gin.H{"videos": videos, "images": images, "jobs": jobs, "ignored": a.ignored, "config": a.cfg, "media": a.media, "out": a.out, "hardware": a.hardware, "issue": a.issue, "scanning": a.scanning, "scanTime": a.scanTime, "free": free(a.cfg.Output), "readonly": !writable(a.media), "compressionPaused": a.compressionPaused})
+	state["jobs"], state["free"], state["readonly"] = jobs, free(config.Output), !writable(a.media)
+	c.JSON(200, state)
 }
 func (a *App) events(c *gin.Context) {
 	c.Header("Content-Type", "text/event-stream")
@@ -315,6 +310,8 @@ func (a *App) router() *gin.Engine {
 		c.Header("Cache-Control", "no-store")
 	})
 	g.GET("/state", a.state)
+	g.GET("/library/:kind", a.library)
+	g.POST("/library/:kind/selection", a.librarySelection)
 	g.GET("/events", a.events)
 	g.POST("/scan", func(c *gin.Context) { signal(a.scan); c.Status(204) })
 	g.POST("/detect", func(c *gin.Context) { go a.detect(); c.Status(204) })
@@ -335,6 +332,7 @@ func (a *App) router() *gin.Engine {
 			return
 		}
 		a.cfg = cfg
+		a.libraryRevision = token()
 		signal(a.watch)
 		signal(a.scan)
 		signal(a.wake)
@@ -349,15 +347,18 @@ func (a *App) router() *gin.Engine {
 			fail(c, "文件不存在")
 			return
 		}
-		if a.ignored[id] {
-			delete(a.ignored, id)
+		ignored := maps.Clone(a.ignored)
+		if ignored[id] {
+			delete(ignored, id)
 		} else {
-			a.ignored[id] = true
+			ignored[id] = true
 		}
-		if e := a.save("ignored", a.ignored); e != nil {
+		if e := a.save("ignored", ignored); e != nil {
 			fail(c, e)
 			return
 		}
+		a.ignored = ignored
+		a.libraryRevision = token()
 		a.notify()
 		c.Status(204)
 	})

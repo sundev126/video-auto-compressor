@@ -380,6 +380,26 @@ footer {
   min-height: 54px;
   justify-content: space-between;
 }
+.list-pager .secondary {
+  min-height: 44px;
+  padding: 0 10px;
+}
+.pager-page {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.pager-page input {
+  width: 56px;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  text-align: center;
+}
 .card {
   border-radius: 16px;
   background: white;

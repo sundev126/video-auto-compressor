@@ -3,7 +3,10 @@ import { computed, ref } from 'vue'
 import { PlaySquare, ChevronRight, Download, Image as ImageIcon } from 'lucide-vue-next'
 import { ActionSheet, Popup, showToast, type ActionSheetAction } from 'vant'
 import { ask, useStore, size, change, duration, type Job } from './store'
+import ListPager from './ListPager.vue'
+import { useListPage } from './listPage'
 const s = useStore()
+const { visible, page, pages, goTo } = useListPage(computed(() => s.review))
 const current = ref(''),
   kind = ref('result'),
   player = ref<HTMLVideoElement>(),
@@ -171,7 +174,7 @@ async function remove(j: Job) {
     <summary>{{ batchErrors.length }} 个文件未提交</summary>
     <p v-for="error in batchErrors" :key="error.id" class="path">{{ error.name }} · {{ error.reason }}</p>
   </details>
-  <article v-for="j in s.review" :key="j.ID" class="card mb-3 flex items-center">
+  <article v-for="j in visible" :key="j.ID" class="card mb-3 flex items-center">
     <label class="grid h-11 w-11 shrink-0 place-items-center">
       <input
         type="checkbox"
@@ -194,6 +197,7 @@ async function remove(j: Job) {
       <ChevronRight class="ml-auto" />
     </button>
   </article>
+  <ListPager :page="page" :pages="pages" @change="goTo" />
   <div v-if="chosen.length" class="bar library-actions">
     <strong>已选 {{ chosen.length }} 个</strong>
     <button type="button" class="link" :disabled="s.busy" @click="selected.clear()">清空</button>

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 export interface Video {
   ID: string
@@ -92,9 +92,7 @@ export interface Job {
   Order: number
 }
 export interface State {
-  videos: Video[]
-  images: Video[]
-  ignored: Record<string, boolean>
+  libraryRevision: string
   jobs: Job[]
   config: Config
   media: string
@@ -179,24 +177,20 @@ export const ask = (title: string, message: string, confirmButtonText = '确认'
     () => true,
     () => false,
   )
-async function request(path: string, body?: unknown) {
-  const r = await fetch(
-    '/api/' + path,
-    body === undefined
-      ? {}
-      : {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-VAC': '1' },
-          body: JSON.stringify(body),
-        },
-  )
+export async function request(path: string, body?: unknown, signal?: AbortSignal) {
+  const r = await fetch('/api/' + path, body === undefined ? { signal } : {
+    signal,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-VAC': '1' },
+    body: JSON.stringify(body),
+  })
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || '请求失败，请检查服务')
   return r.status === 204 ? null : r.json()
 }
 type TaskTab = 'current' | 'failed' | 'completed'
 
 export const useStore = defineStore('vac', () => {
-  const state = ref<State>(),
+  const state = shallowRef<State>(),
     offline = ref(false),
     page = ref(0),
     taskTab = ref<TaskTab>('current'),
@@ -220,7 +214,7 @@ export const useStore = defineStore('vac', () => {
   )
   async function readState() {
     try {
-      state.value = await request('state')
+      state.value = await request('state?compact=1')
       offline.value = false
     } catch {
       offline.value = true
