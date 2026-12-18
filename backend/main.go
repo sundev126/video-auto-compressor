@@ -244,26 +244,39 @@ func (a *App) state(c *gin.Context) {
 		}
 	}
 	sort.Slice(videos, func(i, j int) bool { return videos[i].Size > videos[j].Size })
-	sort.Slice(jobs, func(i, j int) bool { return jobs[i].Created > jobs[j].Created })
+	sort.Slice(jobs, func(i, j int) bool {
+		if jobs[i].Created == jobs[j].Created {
+			return jobs[i].ID < jobs[j].ID
+		}
+		return jobs[i].Created > jobs[j].Created
+	})
 	c.JSON(200, gin.H{"videos": videos, "jobs": jobs, "ignored": a.ignored, "config": a.cfg, "media": a.media, "out": a.out, "hardware": a.hardware, "issue": a.issue, "scanning": a.scanning, "scanTime": a.scanTime, "free": free(a.cfg.Output), "readonly": !writable(a.media)})
 }
 func (a *App) events(c *gin.Context) {
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("X-Accel-Buffering", "no")
+	heartbeat := time.NewTicker(25 * time.Second)
+	defer heartbeat.Stop()
+	a.Lock()
+	changed := a.changed
+	a.Unlock()
+	fmt.Fprint(c.Writer, "data: refresh\n\n")
+	c.Writer.Flush()
 	for {
-		a.Lock()
-		ch := a.changed
-		a.Unlock()
-		fmt.Fprint(c.Writer, "data: refresh\n\n")
-		c.Writer.Flush()
 		select {
 		case <-c.Request.Context().Done():
 			return
-		case <-ch:
+		case <-changed:
 			time.Sleep(120 * time.Millisecond)
-		case <-time.After(25 * time.Second):
+			a.Lock()
+			changed = a.changed
+			a.Unlock()
+			fmt.Fprint(c.Writer, "data: refresh\n\n")
+		case <-heartbeat.C:
+			fmt.Fprint(c.Writer, ": heartbeat\n\n")
 		}
+		c.Writer.Flush()
 	}
 }
 func (a *App) router() *gin.Engine {

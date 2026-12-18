@@ -523,6 +523,24 @@ func TestDirectAPIAccess(t *testing.T) {
 	}
 }
 
+func TestStateOrdersTasksCreatedInSameBatch(t *testing.T) {
+	a := fixture(t)
+	for id, created := range map[string]int64{"a": 1, "b": 1, "c": 1, "newest": 2} {
+		a.jobs[id] = &Job{ID: id, Status: "ready", Created: created}
+	}
+	r := a.router()
+	for range 10 {
+		res := httptest.NewRecorder()
+		r.ServeHTTP(res, httptest.NewRequest("GET", "/api/state", nil))
+		var state struct{ Jobs []Job }
+		must(t, json.Unmarshal(res.Body.Bytes(), &state))
+		if len(state.Jobs) != 4 || state.Jobs[0].ID != "newest" ||
+			state.Jobs[1].ID != "a" || state.Jobs[2].ID != "b" || state.Jobs[3].ID != "c" {
+			t.Fatalf("unexpected task order: %s", res.Body.String())
+		}
+	}
+}
+
 func TestPostHeaderAndLargerGuard(t *testing.T) {
 	a := fixture(t)
 	j := ready(t, a, "mp4")

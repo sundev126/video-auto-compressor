@@ -209,27 +209,45 @@ export const useStore = defineStore('vac', () => {
   const hwName = computed(() =>
     hw.value?.Testing ? '检测中' : engine(hw.value?.H264?.[0] || hw.value?.HEVC?.[0]),
   )
-  let revision = 0
-  async function refresh() {
-    const id = ++revision
+  async function readState() {
     try {
-      const next = await request('state')
-      if (id === revision) {
-        state.value = next
-        offline.value = false
-      }
+      state.value = await request('state')
+      offline.value = false
     } catch {
       offline.value = true
     }
   }
+  let reading: Promise<void> | undefined
+  let nextRead: Promise<void> | undefined
+  function refresh(): Promise<void> {
+    if (reading) {
+      // A refresh requested during a read needs a snapshot taken after that read.
+      nextRead ??= reading.then(() => {
+        nextRead = undefined
+        return refresh()
+      })
+      return nextRead
+    }
+    reading = readState().finally(() => {
+      reading = undefined
+    })
+    return reading
+  }
   function connect() {
     refresh()
     const feed = new EventSource('/api/events')
-    feed.onmessage = refresh
-    feed.onerror = () => {
-      offline.value = true
-      refresh()
+    let scheduled = false
+    feed.onmessage = () => {
+      if (scheduled) return
+      scheduled = true
+      window.setTimeout(() => {
+        scheduled = false
+        refresh()
+      }, 1000)
     }
+    window.setInterval(() => {
+      if (feed.readyState !== EventSource.OPEN || offline.value) refresh()
+    }, 15_000)
   }
   async function post(url: string, body: unknown = {}, feedback = '') {
     if (busy.value) return false

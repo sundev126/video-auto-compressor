@@ -11,7 +11,9 @@ const current = ref(''),
   unplayable = ref(false)
 const item = computed(() => s.review.find((j) => j.ID === current.value))
 const url = computed(() => '/api/media/' + current.value + '/' + kind.value)
+let listScrollTop = 0
 function open(j: Job) {
+  listScrollTop = window.scrollY
   current.value = j.ID
   kind.value = 'result'
   time.value = 0
@@ -26,6 +28,9 @@ function toggle(k: string) {
 }
 function seek() {
   if (player.value) player.value.currentTime = Math.min(time.value, player.value.duration)
+}
+function restoreListScroll() {
+  if (s.page === 2) window.scrollTo({ top: listScrollTop, behavior: 'instant' })
 }
 async function replace(j: Job, discardOriginal = false) {
   if (s.busy || s.state?.readonly) return
@@ -63,10 +68,10 @@ async function replace(j: Job, discardOriginal = false) {
       'job/' + j.ID + '/' + action,
       { Confirm: true, AllowLarger: larger },
       '已提交替换',
-    )
+    ) &&
+    !s.review.some((task) => task.ID === j.ID)
   ) {
-    if (!s.review.some((task) => task.ID === j.ID)) current.value = ''
-    s.showSubmittedTasks((task) => task.ID === j.ID)
+    current.value = ''
   }
 }
 async function dismiss(j: Job) {
@@ -101,6 +106,7 @@ async function remove(j: Job) {
   </div>
   <button
     v-for="j in s.review"
+    :key="j.ID"
     class="card flex w-full text-left items-center gap-3 mb-3 p-4"
     @click="open(j)"
   >
@@ -114,7 +120,7 @@ async function remove(j: Job) {
     </div>
     <ChevronRight class="ml-auto" />
   </button>
-  <Popup :show="!!item" position="bottom" round closeable @close="current = ''">
+  <Popup :show="!!item" position="bottom" round closeable @close="current = ''" @closed="restoreListScroll">
     <div v-if="item" class="panel">
       <h2>验收视频</h2>
       <p class="path">{{ item.Result.Path }}</p>
