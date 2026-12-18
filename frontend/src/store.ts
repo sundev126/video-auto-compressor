@@ -249,12 +249,13 @@ export const useStore = defineStore('vac', () => {
       if (feed.readyState !== EventSource.OPEN || offline.value) refresh()
     }, 15_000)
   }
-  async function post(url: string, body: unknown = {}, feedback = '') {
+  async function post<T>(url: string, body: unknown = {}, feedback = '', onSuccess?: (response: T) => void) {
     if (busy.value) return false
     busy.value = true
     try {
-      await request(url, body)
+      const response = await request(url, body)
       await refresh()
+      onSuccess?.(response)
       if (feedback) showToast(feedback)
       return true
     } catch (e) {

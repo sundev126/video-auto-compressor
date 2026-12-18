@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { PlaySquare, ChevronRight, Download } from 'lucide-vue-next'
-import { Popup } from 'vant'
+import { ActionSheet, Popup, showToast, type ActionSheetAction } from 'vant'
 import { ask, useStore, size, change, duration, type Job } from './store'
 const s = useStore()
 const current = ref(''),
@@ -12,6 +12,48 @@ const current = ref(''),
 const item = computed(() => s.review.find((j) => j.ID === current.value))
 const url = computed(() => '/api/media/' + current.value + '/' + kind.value)
 let listScrollTop = 0
+const selected = ref(new Set<string>())
+const chosen = computed(() => s.review.filter((job) => selected.value.has(job.ID)))
+const allSelected = computed(() => s.review.length > 0 && chosen.value.length === s.review.length)
+const batchOpen = ref(false)
+const batchErrors = ref<{ id: string; name: string; reason: string }[]>([])
+const batchActions = computed(() => [
+  { code: 'replace', name: '替换源文件', description: '替换成片并保留原片备份。', replacement: true },
+  { code: 'replace-permanently', name: '替换并删除源文件', description: '替换成功后将永久删除原片，无法通过 VAC 恢复。', replacement: true, color: '#b42318' },
+  { code: 'dismiss', name: '保留压缩结果', description: '保留成片，原片可回到视频库重新压缩。' },
+  { code: 'delete', name: '删除压缩结果', description: '永久删除这些成片，保留原片。', color: '#b42318' },
+].map((action) => ({ ...action, disabled: s.busy || (action.replacement && !!s.state?.readonly) })))
+
+function toggleSelected(id: string) {
+  if (selected.value.has(id)) selected.value.delete(id)
+  else selected.value.add(id)
+}
+function toggleAll() {
+  selected.value = new Set(allSelected.value ? [] : s.review.map((job) => job.ID))
+}
+async function submitBatch(_: ActionSheetAction, index: number) {
+  const action = batchActions.value[index]
+  const jobs = chosen.value
+  if (!action || action.disabled || !jobs.length) return
+  const larger = action.replacement ? jobs.filter((job) => job.Result.Size > job.Source.Size).length : 0
+  if (larger && !(await ask('有成片比原片大', larger + ' 个成片比原片大，仍要替换这些原片吗？', '仍然继续'))) return
+  if (!(await ask('批量' + action.name + '？', '将对已选的 ' + jobs.length + ' 个视频执行操作。' +
+    action.description, '确认' + action.name, action.color))) return
+  await s.post<{ accepted: string[]; rejected: Record<string, string> }>(
+    'jobs/review',
+    { IDs: jobs.map((job) => job.ID), Action: action.code, Confirm: true, AllowLarger: larger > 0 },
+    '',
+    ({ accepted, rejected }) => {
+      for (const id of accepted) selected.value.delete(id)
+      batchErrors.value = jobs.flatMap((job) => rejected[job.ID]
+        ? [{ id: job.ID, name: job.Source.Path, reason: rejected[job.ID] }]
+        : [])
+      showToast('已提交 ' + accepted.length + ' 个' + (batchErrors.value.length
+        ? '，' + batchErrors.value.length + ' 个未提交。可在列表顶部查看原因。'
+        : ''))
+    },
+  )
+}
 function open(j: Job) {
   listScrollTop = window.scrollY
   current.value = j.ID
@@ -104,22 +146,44 @@ async function remove(j: Job) {
     <p>压缩并校验完成后，视频会显示在这里。</p>
     <button class="secondary" @click="s.navigate(1)">查看任务</button>
   </div>
-  <button
-    v-for="j in s.review"
-    :key="j.ID"
-    class="card flex w-full text-left items-center gap-3 mb-3 p-4"
-    @click="open(j)"
-  >
-    <PlaySquare class="blue" />
-    <div class="min-w-0">
-      <h3 class="truncate">{{ j.Source.Name }}</h3>
-      <p>{{ size(j.Source.Size) }} → {{ size(j.Result.Size) }}</p>
-      <strong :class="j.Result.Size > j.Source.Size ? 'error' : 'green'">{{
-        change(j.Source.Size, j.Result.Size)
-      }}</strong>
-    </div>
-    <ChevronRight class="ml-auto" />
-  </button>
+  <div v-if="s.review.length" class="flex justify-end">
+    <button type="button" class="link" :disabled="s.busy" @click="toggleAll">
+      {{ allSelected ? '取消全选' : '全选' }}
+    </button>
+  </div>
+  <details v-if="batchErrors.length" class="card blockcard">
+    <summary>{{ batchErrors.length }} 个视频未提交</summary>
+    <p v-for="error in batchErrors" :key="error.id" class="path">{{ error.name }} · {{ error.reason }}</p>
+  </details>
+  <article v-for="j in s.review" :key="j.ID" class="card mb-3 flex items-center">
+    <label class="grid h-11 w-11 shrink-0 place-items-center">
+      <input
+        type="checkbox"
+        class="size-5 accent-blue-600"
+        :aria-label="'选择 ' + j.Source.Name"
+        :checked="selected.has(j.ID)"
+        :disabled="s.busy"
+        @change="toggleSelected(j.ID)"
+      />
+    </label>
+    <button type="button" class="flex min-w-0 grow items-center gap-3 py-4 pr-4 text-left" @click="open(j)">
+      <PlaySquare class="blue" />
+      <div class="min-w-0">
+        <h3 class="truncate">{{ j.Source.Name }}</h3>
+        <p>{{ size(j.Source.Size) }} → {{ size(j.Result.Size) }}</p>
+        <strong :class="j.Result.Size > j.Source.Size ? 'error' : 'green'">{{
+          change(j.Source.Size, j.Result.Size)
+        }}</strong>
+      </div>
+      <ChevronRight class="ml-auto" />
+    </button>
+  </article>
+  <div v-if="chosen.length" class="bar library-actions">
+    <strong>已选 {{ chosen.length }} 个</strong>
+    <button type="button" class="link" :disabled="s.busy" @click="selected.clear()">清空</button>
+    <button type="button" class="primary ml-auto" :disabled="s.busy" @click="batchOpen = true">批量操作</button>
+  </div>
+  <ActionSheet v-model:show="batchOpen" :actions="batchActions" close-on-click-action cancel-text="取消" @select="submitBatch" />
   <Popup :show="!!item" position="bottom" round closeable @close="current = ''" @closed="restoreListScroll">
     <div v-if="item" class="panel">
       <h2>验收视频</h2>

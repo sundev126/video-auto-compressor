@@ -345,6 +345,7 @@ func (a *App) router() *gin.Engine {
 		c.Status(204)
 	})
 	g.POST("/jobs", a.enqueue)
+	g.POST("/jobs/review", a.reviewBatch)
 	g.POST("/videos/delete", a.enqueueSourceDelete)
 	g.POST("/videos/delete-permanently", a.enqueuePermanentDelete)
 	g.POST("/job/:id/:action", a.action)

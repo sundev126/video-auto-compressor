@@ -342,12 +342,23 @@ func (a *App) action(c *gin.Context) {
 		j.Log = ""
 		j.Order = time.Now().UnixNano()
 		j.Percent = 0
-	case "dismiss":
-		if !req.Confirm || j.Status != "ready" {
+	case "dismiss", "delete", "replace", "replace-permanently":
+		if !req.Confirm {
 			fail(c, "请确认操作")
 			return
 		}
-		j.Status = "archived"
+		if e := a.applyReviewAction(j, action, req.AllowLarger); e != nil {
+			fail(c, e)
+			return
+		}
+		if j.Status == "replacing" {
+			go a.swap(*j, false)
+		} else {
+			signal(a.wake)
+		}
+		a.notify()
+		c.Status(204)
+		return
 	case "clean":
 		if !req.Confirm || j.Status != "replaced" || !matches(a.media, j.FinalPath, j.FinalID) || !j.Result.valid(a.out) || j.OutputRemoved {
 			fail(c, "文件已变更或未确认")
@@ -369,23 +380,9 @@ func (a *App) action(c *gin.Context) {
 		}
 		c.Status(204)
 		return
-	case "delete":
-		if !req.Confirm || j.Status != "ready" || !j.Result.valid(a.out) {
-			fail(c, "结果已变化或未确认")
-			return
-		}
-		if e := os.Remove(j.Result.Path); e != nil {
-			fail(c, e)
-			return
-		}
-		j.Status = "deleted"
-	case "replace", "replace-permanently", "restore":
+	case "restore":
 		if !req.Confirm {
 			fail(c, "请确认操作")
-			return
-		}
-		if action != "restore" && j.Result.Size > j.Source.Size && !req.AllowLarger {
-			fail(c, "输出比原片更大，需额外确认")
 			return
 		}
 		if e := a.prepare(j, action); e != nil {
@@ -393,7 +390,7 @@ func (a *App) action(c *gin.Context) {
 			return
 		}
 		a.notify()
-		go a.swap(*j, action == "restore")
+		go a.swap(*j, true)
 		c.Status(204)
 		return
 	default:

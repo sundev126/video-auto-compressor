@@ -1,12 +1,33 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { Layers } from 'lucide-vue-next'
 import { useStore, ask, label, size, duration, engine, type Job } from './store'
 const s = useStore()
+const completed = shallowRef<Job[]>([])
+watch(
+  [() => s.taskTab, () => s.completed],
+  ([tab, jobs], [previousTab]) => {
+    if (tab !== 'completed') return
+    if (previousTab !== 'completed') {
+      completed.value = jobs
+      return
+    }
+    const remaining = new Map(jobs.map((job) => [job.ID, job]))
+    const ordered = []
+    for (const previous of completed.value) {
+      const job = remaining.get(previous.ID)
+      if (!job) continue
+      ordered.push(job)
+      remaining.delete(job.ID)
+    }
+    completed.value = [...ordered, ...remaining.values()]
+  },
+  { immediate: true },
+)
 const tabs = computed(() => ({
   current: { label: `当前任务 (${s.active.length})`, empty: '暂无任务', jobs: s.active },
   failed: { label: '失败与取消', empty: '暂无失败或取消的任务', jobs: s.failed },
-  completed: { label: '已完成', empty: '暂无已完成的任务', jobs: s.completed },
+  completed: { label: '已完成', empty: '暂无已完成的任务', jobs: completed.value },
 }))
 const selected = computed(() => tabs.value[s.taskTab])
 function statusLabel(job: Job) {
