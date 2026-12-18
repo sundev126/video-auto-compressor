@@ -497,6 +497,14 @@ footer {
   background: #101825;
   object-fit: contain;
 }
+.image-preview {
+  display: block;
+  width: 100%;
+  max-height: 55dvh;
+  border-radius: 12px;
+  background: #eef3fa;
+  object-fit: contain;
+}
 .check {
   width: 20px;
   height: 20px;

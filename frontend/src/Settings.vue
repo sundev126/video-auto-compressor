@@ -41,8 +41,11 @@ const c = ref<Config>(JSON.parse(JSON.stringify(s.state!.config)))
       <p class="path">输出范围 {{ s.state!.out }} 及其子目录</p>
       <input aria-label="输出目录" class="textinput mt-2" required v-model.trim="c.Output" />
       <label class="row"
-        >大于 (MB)<input type="number" v-model.number="c.Threshold" min="0.001" step="any" required
+        >视频大于 (MB)<input type="number" v-model.number="c.Threshold" min="0.001" step="any" required
       /></label>
+      <label class="row">
+        图片大于 (MB)<input type="number" v-model.number="c.ImageThreshold" min="0" max="1000000000" step="any" required />
+      </label>
       <div class="row">包含子目录<Switch v-model="c.Recursive" size="22px" /></div>
       <div class="row">实时监听<Switch v-model="c.Watch" size="22px" /></div>
       <label class="row"

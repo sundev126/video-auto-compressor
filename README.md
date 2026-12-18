@@ -6,17 +6,17 @@
 
 ## GitHub 自动发布
 
-推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v0.6.1` 形式的 Git 标签会发布 `v0.6.1` 和 `0.6.1` 两个镜像标签，并创建对应的 GitHub Release。
+推送到 `dev`、`main` 或 `master` 会将 Linux AMD64 和 ARM64 镜像发布到 `ghcr.io/<所有者>/<仓库名>:<分支名>`。地址使用小写，`main` 和 `master` 同时更新 `latest`。推送 `v0.7.0` 形式的 Git 标签会发布 `v0.7.0` 和 `0.7.0` 两个镜像标签，并创建对应的 GitHub Release。
 
 工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`。仓库需要允许 Actions 写入 Packages 和发布 Release。如果已存在同名包，请检查该包是否授权当前仓库写入。用户能否直接拉取镜像取决于包的可见性。
 
-## 从 [v0.6.1 Release](https://github.com/sundev126/video-auto-compressor/releases/tag/v0.6.1) 部署
+## 从 [v0.7.0 Release](https://github.com/sundev126/video-auto-compressor/releases/tag/v0.7.0) 部署
 
-Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v0.6.1` 时，在独立目录中下载 `vac-v0.6.1-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
+Release 提供 Linux AMD64 和 ARM64 独立程序包、Compose 配置包及 `SHA256SUMS`。Docker 镜像仅发布到 GHCR。使用 Compose 部署 `v0.7.0` 时，在独立目录中下载 `vac-v0.7.0-compose.tar.gz` 和 `SHA256SUMS`，然后校验并解压配置包。
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf vac-v0.6.1-compose.tar.gz
+tar -xzf vac-v0.7.0-compose.tar.gz
 mkdir -p config videos output
 cp -n .env.example .env
 ```
@@ -31,7 +31,7 @@ docker compose up -d --no-build --pull never
 docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --no-build --pull never
 ```
 
-直接在 Linux 运行时，根据架构下载 `vac-v0.6.1-linux-amd64.tar.gz` 或 `vac-v0.6.1-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
+直接在 Linux 运行时，根据架构下载 `vac-v0.7.0-linux-amd64.tar.gz` 或 `vac-v0.7.0-linux-arm64.tar.gz`，解压后运行 `vac`。需自行安装 FFmpeg 和 FFprobe，图片压缩还需 libvips 命令行工具和 ExifTool。可参考下方本地开发命令设置 `VAC_MEDIA`、`VAC_OUTPUT`、`VAC_DATA` 和 `VAC_ADDR`。
 
 ## 从源码构建并启动
 
@@ -83,9 +83,15 @@ docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d --build
 6. 在视频库确认「删除并备份」后，VAC 先将原片备份至 `/output/.vac-backup` 并校验，再从源目录移除。「任务 → 已完成」中的「原片已删除」项目可在备份保留期内恢复。原路径已有文件时停止恢复。只读挂载无法删除或恢复，备份保留期与替换原片共用，默认 7 天。
 7. 单个视频的「文件详情」也可选择「直接删除」。确认后直接从源目录移除原片，历史记录显示「已永久删除」。此操作不会写入备份目录，完成后无法在 VAC 恢复。
 
+### 图片压缩
+
+在「图片」页选择静态 JPEG、PNG、WebP 或 iPhone 的 HEIC/HEIF 照片，点击「配置压缩」选择 JPEG 或 PNG，并可设置最长边。JPEG 可调画质，PNG 保留透明区域。压缩副本保留原图中的 GPS、镜头型号、设备型号和拍摄时间等元数据，原图保留在源目录。在「验收」可对比、下载、保留或删除输出。Docker 镜像包含图片处理依赖。独立运行处理 HEIC/HEIF 需带 HEVC 解码的 libheif 1.18.2 或更新版本，图片缩略图需要带 `libwebp` 编码器的 FFmpeg。
+
+在「任务 → 当前任务」可暂停或继续图片与视频的压缩队列。点击暂停后，已开始的压缩会完成，排队任务等到继续时再启动。暂停状态在重启后保留，替换、删除和恢复任务继续执行。
+
 ## 本地开发与测试
 
-需要 Linux、Go 1.26.4 或更高兼容版本、Node.js 24、FFmpeg 和 FFprobe。先构建前端，再执行 Go 命令，防止内嵌静态文件在编译时变化。
+需要 Linux、Go 1.26.4 或更高兼容版本、Node.js 24、FFmpeg、FFprobe。图片集成测试还需要 libvips 命令行工具、HEIF 解码器和 ExifTool。先构建前端，再执行 Go 命令，防止内嵌静态文件在编译时变化。
 
 ```sh
 (cd frontend && npm ci && npm run build)

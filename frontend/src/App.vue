@@ -9,17 +9,24 @@ import {
   RefreshCw,
   HardDrive,
   Activity,
+  Image as ImageIcon,
 } from 'lucide-vue-next'
 import { size, useStore } from './store'
 import Library from './Library.vue'
 import Tasks from './Tasks.vue'
 import Review from './Review.vue'
 import Settings from './Settings.vue'
+import Images from './Images.vue'
 const s = useStore()
-const tabs = ['视频', '任务', '验收', '设置']
-const titles = ['视频库', '压缩任务', '待验收', '系统设置']
-const icons = [Clapperboard, Layers, PlaySquare, Settings2]
+const tabs = [
+  { page: 0, name: '视频', title: '视频库', icon: Clapperboard },
+  { page: 4, name: '图片', title: '图片库', icon: ImageIcon },
+  { page: 1, name: '任务', title: '压缩任务', icon: Layers },
+  { page: 2, name: '验收', title: '待验收', icon: PlaySquare },
+  { page: 3, name: '设置', title: '系统设置', icon: Settings2 },
+]
 const counts = computed(() => [0, s.active.length, s.review.length, 0])
+const title = computed(() => tabs.find((tab) => tab.page === s.page)?.title)
 onMounted(s.connect)
 </script>
 <template>
@@ -28,12 +35,13 @@ onMounted(s.connect)
     <nav>
       <div class="brand"><img src="/mark.svg" alt="" />VAC</div>
       <button
-        v-for="(tab, i) in tabs"
-        :key="tab"
-        :class="{ on: s.page === i }"
-        @click="s.navigate(i)"
+        v-for="tab in tabs"
+        :key="tab.page"
+        :class="{ on: s.page === tab.page }"
+        :aria-current="s.page === tab.page ? 'page' : undefined"
+        @click="s.navigate(tab.page)"
       >
-        <component :is="icons[i]" />{{ tab }}<b v-if="counts[i]">{{ counts[i] }}</b>
+        <component :is="tab.icon" />{{ tab.name }}<b v-if="counts[tab.page]">{{ counts[tab.page] }}</b>
       </button>
       <div class="storage">
         <HardDrive />输出目录可用空间<strong>{{ size(s.state.free) }}</strong>
@@ -42,9 +50,9 @@ onMounted(s.connect)
     <main>
       <header>
         <img class="smallmark" src="/mark.svg" alt="VAC" />
-        <h1>{{ titles[s.page] }}</h1>
+        <h1>{{ title }}</h1>
         <button class="chip ml-auto" @click="s.navigate(3)"><Cpu :size="16" />{{ s.hwName }}</button>
-        <button v-if="!s.page" class="icon" @click="s.post('scan', {}, '已请求扫描')" aria-label="扫描目录">
+        <button v-if="s.page === 0 || s.page === 4" class="icon" @click="s.post('scan', {}, '已请求扫描')" aria-label="扫描目录">
           <RefreshCw :class="{ spin: s.state.scanning }" />
         </button>
       </header>
@@ -53,6 +61,7 @@ onMounted(s.connect)
       <Library v-if="s.page === 0" />
       <Tasks v-else-if="s.page === 1" />
       <Review v-else-if="s.page === 2" />
+      <Images v-else-if="s.page === 4" />
       <Settings v-else />
       <footer>
         <Activity :size="14" />

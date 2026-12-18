@@ -31,6 +31,7 @@ type Config struct {
 	Sources                                         []string
 	Output                                          string
 	Threshold                                       float64 // MB, decimal
+	ImageThreshold                                  float64 // MB, decimal
 	Recursive, Watch                                bool
 	Interval, Stable, Parallel, Threads, BackupDays int
 	Preset                                          *Options
@@ -42,11 +43,13 @@ type App struct {
 	media, out, data  string
 	cfg               Config
 	videos            map[string]Video
+	images            map[string]Video
 	jobs              map[string]*Job
 	ignored           map[string]bool
 	hardware          Hardware
 	scanTime          int64
 	scanning          bool
+	compressionPaused bool
 	issue             string
 	wake, scan, watch chan struct{}
 	changed           chan struct{}
@@ -127,7 +130,7 @@ func openApp(media, out, data string) (*App, error) {
 	}
 	a := &App{db: db, media: media, out: out, data: data,
 		cfg:  Config{Sources: []string{media}, Output: out, Threshold: 1000, Recursive: true, Watch: true, Interval: 10, Stable: 60, Parallel: 1, Threads: 2, BackupDays: 7},
-		jobs: map[string]*Job{}, videos: map[string]Video{}, ignored: map[string]bool{},
+		jobs: map[string]*Job{}, videos: map[string]Video{}, images: map[string]Video{}, ignored: map[string]bool{},
 		wake: make(chan struct{}, 1), scan: make(chan struct{}, 1), watch: make(chan struct{}, 1), changed: make(chan struct{})}
 	rows, e := db.Query("SELECT k,v FROM state")
 	if e != nil {
@@ -146,6 +149,8 @@ func openApp(media, out, data string) (*App, error) {
 			val = &a.cfg
 		case "ignored":
 			val = &a.ignored
+		case "compressionPaused":
+			val = &a.compressionPaused
 		default:
 			j := new(Job)
 			val = j
@@ -176,7 +181,7 @@ func safe(root, p string) bool {
 	return e == nil && real == p
 }
 func (a *App) validate(c *Config) error {
-	if len(c.Sources) < 1 || len(c.Sources) > 32 || c.Threshold <= 0 || c.Threshold > 1e9 || c.Interval < 1 || c.Interval > 1440 || c.Stable < 0 || c.Stable > 3600 || c.Parallel < 1 || c.Parallel > 4 || c.Threads < 1 || c.Threads > 64 || c.BackupDays < 1 || c.BackupDays > 365 {
+	if len(c.Sources) < 1 || len(c.Sources) > 32 || c.Threshold <= 0 || c.Threshold > 1e9 || c.ImageThreshold < 0 || c.ImageThreshold > 1e9 || c.Interval < 1 || c.Interval > 1440 || c.Stable < 0 || c.Stable > 3600 || c.Parallel < 1 || c.Parallel > 4 || c.Threads < 1 || c.Threads > 64 || c.BackupDays < 1 || c.BackupDays > 365 {
 		return errors.New("请检查目录、阈值和数值范围")
 	}
 	for i, p := range c.Sources {
@@ -218,6 +223,7 @@ func (a *App) state(c *gin.Context) {
 	defer a.Unlock()
 	jobs := []*Job{}
 	videos := []Video{}
+	images := []Video{}
 	hidden := map[string]bool{}
 	for _, j := range a.jobs {
 		view := *j
@@ -243,14 +249,25 @@ func (a *App) state(c *gin.Context) {
 			videos = append(videos, v)
 		}
 	}
+	for _, img := range a.images {
+		if !hidden[img.ID] {
+			images = append(images, img)
+		}
+	}
 	sort.Slice(videos, func(i, j int) bool { return videos[i].Size > videos[j].Size })
+	sort.Slice(images, func(i, j int) bool {
+		if images[i].Size == images[j].Size {
+			return images[i].Path < images[j].Path
+		}
+		return images[i].Size > images[j].Size
+	})
 	sort.Slice(jobs, func(i, j int) bool {
 		if jobs[i].Created == jobs[j].Created {
 			return jobs[i].ID < jobs[j].ID
 		}
 		return jobs[i].Created > jobs[j].Created
 	})
-	c.JSON(200, gin.H{"videos": videos, "jobs": jobs, "ignored": a.ignored, "config": a.cfg, "media": a.media, "out": a.out, "hardware": a.hardware, "issue": a.issue, "scanning": a.scanning, "scanTime": a.scanTime, "free": free(a.cfg.Output), "readonly": !writable(a.media)})
+	c.JSON(200, gin.H{"videos": videos, "images": images, "jobs": jobs, "ignored": a.ignored, "config": a.cfg, "media": a.media, "out": a.out, "hardware": a.hardware, "issue": a.issue, "scanning": a.scanning, "scanTime": a.scanTime, "free": free(a.cfg.Output), "readonly": !writable(a.media), "compressionPaused": a.compressionPaused})
 }
 func (a *App) events(c *gin.Context) {
 	c.Header("Content-Type", "text/event-stream")
@@ -344,7 +361,9 @@ func (a *App) router() *gin.Engine {
 		a.notify()
 		c.Status(204)
 	})
-	g.POST("/jobs", a.enqueue)
+	g.POST("/jobs", func(c *gin.Context) { a.enqueue(c, false) })
+	g.POST("/images/jobs", func(c *gin.Context) { a.enqueue(c, true) })
+	g.POST("/jobs/pause", a.pauseCompression)
 	g.POST("/jobs/review", a.reviewBatch)
 	g.POST("/videos/delete", a.enqueueSourceDelete)
 	g.POST("/videos/delete-permanently", a.enqueuePermanentDelete)

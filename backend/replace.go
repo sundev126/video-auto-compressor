@@ -555,6 +555,9 @@ func (a *App) recoverJobs() {
 		case "running", "checking":
 			if safe(a.out, filepath.Dir(j.Temp)) {
 				os.Remove(j.Temp)
+				if j.Image != nil {
+					os.Remove(j.Temp + "_exiftool_tmp")
+				}
 			}
 			j.Status = "failed"
 			j.Log += "服务中断，可重新开始"

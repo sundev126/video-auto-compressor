@@ -15,6 +15,9 @@ func (a *App) applyReviewAction(j *Job, action string, allowLarger bool) error {
 	}
 	switch action {
 	case "replace", "replace-permanently":
+		if j.Image != nil {
+			return errors.New("图片压缩仅支持保留或删除输出副本")
+		}
 		if !allowLarger && j.Result.Size > j.Source.Size {
 			return errors.New("输出比原片更大，需额外确认")
 		}
@@ -42,7 +45,7 @@ func (a *App) reviewBatch(c *gin.Context) {
 		Confirm, AllowLarger bool
 	}
 	if c.ShouldBindJSON(&req) != nil || !req.Confirm || len(req.IDs) == 0 {
-		fail(c, "请选择待验收视频并确认操作")
+		fail(c, "请选择待验收文件并确认操作")
 		return
 	}
 	switch req.Action {

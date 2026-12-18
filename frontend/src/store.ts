@@ -51,6 +51,7 @@ export interface Config {
   Sources: string[]
   Output: string
   Threshold: number
+  ImageThreshold: number
   Recursive: boolean
   Watch: boolean
   Interval: number
@@ -60,12 +61,18 @@ export interface Config {
   BackupDays: number
   Preset: Options | null
 }
+export interface ImageOptions {
+  Format?: 'jpeg' | 'png'
+  Quality: number
+  MaxEdge: number
+}
 export interface Job {
   ID: string
   Status: string
   Source: Video
   Result: Video
   Options: Options
+  Image?: ImageOptions
   Log: string
   Encoder: string
   Percent: number
@@ -86,6 +93,7 @@ export interface Job {
 }
 export interface State {
   videos: Video[]
+  images: Video[]
   ignored: Record<string, boolean>
   jobs: Job[]
   config: Config
@@ -96,6 +104,7 @@ export interface State {
   scanTime: number
   issue: string
   readonly: boolean
+  compressionPaused: boolean
   hardware: {
     Device: string
     Reason: string

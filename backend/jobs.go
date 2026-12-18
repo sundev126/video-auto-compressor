@@ -18,6 +18,7 @@ type Job struct {
 	ID, Status, Encoder, Log, Temp, Output, FinalID, FinalPath, Backup, Checksum string
 	Source, Result                                                               Video
 	Options                                                                      Options
+	Image                                                                        *ImageOptions `json:",omitempty"`
 	Rate, ETA                                                                    int
 	Estimate, Bytes, Created, Order, Expires                                     int64
 	Percent, Speed                                                               float64
@@ -54,25 +55,62 @@ func (a *App) sourceBusy(v Video) bool {
 	}
 	return false
 }
-func (a *App) enqueue(c *gin.Context) {
+func (j Job) outputFormat() string {
+	if j.Image != nil {
+		if j.Image.Format == "png" {
+			return "png"
+		}
+		return "jpg"
+	}
+	return j.Options.Format
+}
+
+func (a *App) pauseCompression(c *gin.Context) {
+	var req struct{ Paused *bool }
+	if c.ShouldBindJSON(&req) != nil || req.Paused == nil {
+		fail(c, "请选择暂停或继续压缩")
+		return
+	}
+	a.Lock()
+	defer a.Unlock()
+	if *req.Paused != a.compressionPaused {
+		if err := a.save("compressionPaused", *req.Paused); err != nil {
+			fail(c, err)
+			return
+		}
+		a.compressionPaused = *req.Paused
+		if !a.compressionPaused {
+			signal(a.wake)
+		}
+		a.notify()
+	}
+	c.Status(204)
+}
+
+func (a *App) enqueue(c *gin.Context, imageJob bool) {
 	var req struct {
 		IDs     []string
 		Options Options
+		Image   *ImageOptions
 	}
 	if c.ShouldBindJSON(&req) != nil || len(req.IDs) == 0 {
-		fail(c, "请选择视频")
+		fail(c, "请选择文件")
 		return
 	}
 	a.Lock()
 	defer a.Unlock()
 	batch := []*Job{}
 	seen := map[string]bool{}
+	library := a.videos
+	if imageJob {
+		library = a.images
+	}
 	for _, id := range req.IDs {
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
-		v, ok := a.videos[id]
+		v, ok := library[id]
 		if !ok || !v.valid(a.media) {
 			fail(c, "文件已变更，请刷新")
 			return
@@ -81,13 +119,22 @@ func (a *App) enqueue(c *gin.Context) {
 			fail(c, "已有任务或待验收结果")
 			return
 		}
-		rate, est, e := req.Options.calculate(v)
-		if e != nil {
-			fail(c, e)
-			return
-		}
 		now := time.Now().UnixMilli()
-		j := &Job{ID: token(), Status: "queued", Source: v, Output: a.cfg.Output, Options: req.Options, Rate: rate, Estimate: est, Created: now, Order: time.Now().UnixNano()}
+		j := &Job{ID: token(), Status: "queued", Source: v, Output: a.cfg.Output, Created: now, Order: time.Now().UnixNano()}
+		if imageJob {
+			if e := req.Image.validate(v); e != nil {
+				fail(c, e)
+				return
+			}
+			j.Image = req.Image
+		} else {
+			rate, estimate, e := req.Options.calculate(v)
+			if e != nil {
+				fail(c, e)
+				return
+			}
+			j.Options, j.Rate, j.Estimate = req.Options, rate, estimate
+		}
 		batch = append(batch, j)
 	}
 	if e := a.persistBatch(batch); e != nil {
@@ -125,7 +172,7 @@ func (a *App) schedule() {
 	for range a.wake {
 		a.Lock()
 		a.startSourceDelete()
-		if !a.hardware.Testing {
+		if !a.compressionPaused && !a.hardware.Testing {
 			running := 0
 			for _, j := range a.jobs {
 				if j.Status == "running" || j.Status == "checking" {
@@ -145,7 +192,7 @@ func (a *App) schedule() {
 				ctx, cancel := context.WithCancel(context.Background())
 				next.cancel = cancel
 				next.Status = "running"
-				next.Temp = filepath.Join(next.Output, ".vac-"+next.ID+"."+next.Options.Format)
+				next.Temp = filepath.Join(next.Output, ".vac-"+next.ID+"."+next.outputFormat())
 				if e := a.save(next.ID, next); e != nil {
 					cancel()
 					next.Status = "failed"
@@ -200,8 +247,14 @@ func (a *App) process(ctx context.Context, j Job, h Hardware, threads int) (Vide
 	defer func() {
 		if safe(a.out, filepath.Dir(j.Temp)) {
 			os.Remove(j.Temp)
+			if j.Image != nil {
+				os.Remove(j.Temp + "_exiftool_tmp")
+			}
 		}
 	}()
+	if j.Image != nil {
+		return a.processImage(ctx, j, threads)
+	}
 	sourceHash, e := checksumContext(ctx, j.Source.Path)
 	if e != nil {
 		return empty, "", e
@@ -257,15 +310,20 @@ func (a *App) process(ctx context.Context, j Job, h Hardware, threads int) (Vide
 	if ctx.Err() != nil {
 		return empty, "", ctx.Err()
 	}
+	v, e = a.publishOutput(j, v)
+	return v, sum, e
+}
+
+func (a *App) publishOutput(j Job, v Video) (Video, error) {
 	rel, _ := filepath.Rel(a.media, j.Source.Path)
 	dir := j.Output
 	for _, part := range strings.Split(filepath.Dir(rel), "/") {
 		dir = filepath.Join(dir, part)
-		if e = os.Mkdir(dir, 0750); e != nil && !os.IsExist(e) {
-			return empty, "", e
+		if e := os.Mkdir(dir, 0750); e != nil && !os.IsExist(e) {
+			return Video{}, e
 		}
 		if !safe(a.out, dir) {
-			return empty, "", errors.New("输出路径包含符号链接")
+			return Video{}, errors.New("输出路径包含符号链接")
 		}
 	}
 	stem := strings.TrimSuffix(j.Source.Name, filepath.Ext(j.Source.Name))
@@ -274,24 +332,24 @@ func (a *App) process(ctx context.Context, j Job, h Hardware, threads int) (Vide
 		if i > 0 {
 			suffix = fmt.Sprintf(" (%d)", i)
 		}
-		dst := filepath.Join(dir, stem+suffix+"."+j.Options.Format)
-		e = moveNew(j.Temp, dst)
+		dst := filepath.Join(dir, stem+suffix+"."+j.outputFormat())
+		e := moveNew(j.Temp, dst)
 		if os.IsExist(e) {
 			continue
 		}
 		if e != nil {
-			return empty, "", e
+			return Video{}, e
 		}
 		info, e := os.Stat(dst)
 		if e != nil {
-			return empty, "", e
+			return Video{}, e
 		}
 		v.Path = dst
 		v.ID = identity(dst, info)
 		v.Name = info.Name()
-		return v, sum, nil
+		return v, nil
 	}
-	return empty, "", errors.New("同名文件过多")
+	return Video{}, errors.New("同名文件过多")
 }
 func (a *App) action(c *gin.Context) {
 	var req struct{ Confirm, AllowLarger bool }

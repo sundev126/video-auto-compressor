@@ -129,12 +129,13 @@ func (a *App) monitor(ctx context.Context) {
 		case <-time.After(time.Until(next)):
 		}
 		a.Lock()
-		cfg, prev := a.cfg, a.videos
+		cfg, prev, prevImages := a.cfg, a.videos, a.images
 		a.scanning = true
 		a.notify()
 		a.Unlock()
 		upcoming := time.Now().Add(time.Duration(cfg.Interval) * time.Minute)
 		found := map[string]Video{}
+		images := map[string]Video{}
 		issue := ""
 		outputInfo, _ := os.Stat(a.out)
 		for _, root := range cfg.Sources {
@@ -164,11 +165,19 @@ func (a *App) monitor(ctx context.Context) {
 					}
 					return nil
 				}
-				if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") || !strings.Contains(" .mp4 .mkv .avi .mov .m4v .wmv .flv .ts .m2ts .webm .mpeg .mpg ", " "+strings.ToLower(filepath.Ext(p))+" ") {
+				if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") {
+					return nil
+				}
+				ext := strings.ToLower(filepath.Ext(p))
+				format := imageFormat(ext)
+				threshold, previous, current := cfg.Threshold, prev, found
+				if format != "" {
+					threshold, previous, current = cfg.ImageThreshold, prevImages, images
+				} else if !strings.Contains(" .mp4 .mkv .avi .mov .m4v .wmv .flv .ts .m2ts .webm .mpeg .mpg ", " "+ext+" ") || ext == "" {
 					return nil
 				}
 				info, e := d.Info()
-				if e != nil || float64(info.Size()) <= cfg.Threshold*1e6 {
+				if e != nil || float64(info.Size()) <= threshold*1e6 {
 					return nil
 				}
 				stable := info.ModTime().Add(time.Duration(cfg.Stable) * time.Second)
@@ -179,11 +188,19 @@ func (a *App) monitor(ctx context.Context) {
 					return nil
 				}
 				id := identity(p, info)
-				if v, ok := prev[id]; ok {
-					found[id] = v
+				if v, ok := previous[id]; ok {
+					current[id] = v
 					return nil
 				}
-				if _, ok := found[id]; ok {
+				if _, ok := current[id]; ok {
+					return nil
+				}
+				if format != "" {
+					if img, e := probeImage(p, format); e == nil && img.ID == id && img.valid(a.media) {
+						current[id] = img
+					} else if format == "heif" && errors.Is(e, exec.ErrNotFound) {
+						issue = "读取 HEIC/HEIF 照片需要安装 libvips 命令行工具"
+					}
 					return nil
 				}
 				v, e := probe(p)
@@ -203,6 +220,7 @@ func (a *App) monitor(ctx context.Context) {
 		a.Lock()
 		if reflect.DeepEqual(a.cfg, cfg) {
 			a.videos = found
+			a.images = images
 			a.scanTime = time.Now().Unix()
 			a.issue = issue
 		}
@@ -243,7 +261,12 @@ func (a *App) stream(c *gin.Context) {
 	id, kind := c.Param("id"), c.Param("kind")
 	a.Lock()
 	v, root := a.videos[id], a.media
+	img, isImage := a.images[id]
+	if isImage {
+		v = img
+	}
 	if j := a.jobs[id]; j != nil {
+		isImage = j.Image != nil
 		v = j.Source
 		if kind == "result" {
 			v = j.Result
@@ -253,6 +276,10 @@ func (a *App) stream(c *gin.Context) {
 	a.Unlock()
 	if v.ID == "" || !v.valid(root) {
 		c.Status(404)
+		return
+	}
+	if isImage {
+		a.streamImage(c, v, root, kind)
 		return
 	}
 	if kind == "thumb" {

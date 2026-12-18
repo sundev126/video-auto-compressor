@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
-import { Layers } from 'lucide-vue-next'
+import { Layers, Pause, Play } from 'lucide-vue-next'
 import { useStore, ask, label, size, duration, engine, type Job } from './store'
 const s = useStore()
 const completed = shallowRef<Job[]>([])
@@ -30,11 +30,16 @@ const tabs = computed(() => ({
   completed: { label: '已完成', empty: '暂无已完成的任务', jobs: completed.value },
 }))
 const selected = computed(() => tabs.value[s.taskTab])
+const compressionRunning = computed(() => s.active.some((job) => ['running', 'checking'].includes(job.Status)))
+function imageOutput(job: Job) {
+  return job.Result.Codec || job.Image?.Format?.toUpperCase() || 'JPEG'
+}
 function statusLabel(job: Job) {
   if (job.PermanentDeletion) {
     if (job.Status === 'source-deleted') return '已永久删除'
     if (job.Status === 'deleting' || job.Status === 'purging') return '正在直接删除'
   }
+  if (job.Status === 'queued' && s.state?.compressionPaused) return '暂停等待'
   return label[job.Status]
 }
 function hasBackup(job: Job) {
@@ -81,6 +86,16 @@ async function act(j: Job, action: string) {
       {{ tab.label }}
     </button>
   </div>
+  <div v-if="s.taskTab === 'current'" class="row gap-3 mb-3">
+    <span role="status">
+      {{ s.state?.compressionPaused ? (compressionRunning ? '正在完成已开始的压缩' : '压缩队列已暂停') : '图片和视频压缩队列' }}
+    </span>
+    <button type="button" class="secondary shrink-0" :disabled="s.busy"
+      @click="s.post('jobs/pause', { Paused: !s.state?.compressionPaused })">
+      <Play v-if="s.state?.compressionPaused" /><Pause v-else />
+      {{ s.state?.compressionPaused ? '继续压缩' : '暂停压缩' }}
+    </button>
+  </div>
   <div v-if="!selected.jobs.length" class="card empty">
     <Layers />
     <h3>{{ selected.empty }}</h3>
@@ -94,11 +109,15 @@ async function act(j: Job, action: string) {
       }}</span>
     </div>
     <p>{{ new Date(j.Created).toLocaleString('zh-CN') }} · {{ size(j.Source.Size) }}</p>
-    <p v-if="!j.SourceDeletion">
+    <p v-if="j.Image">
+      图片 · {{ imageOutput(j) }}<template v-if="imageOutput(j) !== 'PNG'"> · 画质 {{ j.Image.Quality }}</template>
+      · {{ j.Image.MaxEdge ? '最长边 ' + j.Image.MaxEdge + ' px' : '原尺寸' }}
+    </p>
+    <p v-else-if="!j.SourceDeletion">
       {{ j.Encoder ? engine(j.Encoder) + ' · ' + j.Encoder : j.Options.Codec.toUpperCase() }} ·
       {{ j.Rate }} kbps
     </p>
-    <template v-if="j.Status === 'running'">
+    <template v-if="j.Status === 'running' && !j.Image">
       <div class="track"><div :style="{ width: j.Percent + '%' }"></div></div>
       <p>
         {{ j.Percent.toFixed(1) }}% · {{ j.Speed.toFixed(1) }}× · {{ size(j.Bytes) }} / 预计
