@@ -581,6 +581,26 @@ footer {
 .panel > h2 {
   padding-right: 26px;
 }
+.image-edge-options {
+  min-width: 0;
+  margin-top: 10px;
+}
+.image-edge-source {
+  margin: 5px 0 10px;
+}
+.image-edge-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.image-edge-choices button {
+  padding: 0 12px;
+}
+.image-edge-choices button[aria-pressed='true'] {
+  border-color: var(--blue);
+  background: #edf4ff;
+  color: var(--blue);
+}
 .van-popup--bottom {
   max-height: 92dvh;
 }

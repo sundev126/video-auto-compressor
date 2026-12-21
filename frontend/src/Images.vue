@@ -13,9 +13,36 @@ const edit = ref(false)
 const pull = ref(false)
 const preview = ref<Video>()
 const previewFailed = ref(false)
-const options = ref<ImageOptions>({ Format: 'jpeg', Quality: 85, MaxEdge: 0 })
+const options = ref<Omit<ImageOptions, 'MaxEdge'>>({ Format: 'jpeg', Quality: 85 })
 const { list, loading, error, retry, goTo, selected, chosen, choosingAll, toggle, toggleAll,
   allSelected } = useMediaLibrary('images', computed(() => ({ q: search.value })))
+
+const edgeLimit = 65500
+const edgeChoice = ref<'original' | 'manual' | number>('original')
+const manualEdge = ref<number | ''>('')
+const pixels = new Intl.NumberFormat('zh-CN')
+const originalEdges = computed(() => {
+  let smallest = Infinity
+  let largest = 0
+  for (const image of chosen.value) {
+    const edge = Math.max(image.Width, image.Height)
+    smallest = Math.min(smallest, edge)
+    largest = Math.max(largest, edge)
+  }
+  return { smallest, largest }
+})
+const mixedSizes = computed(() => chosen.value.length > 1 && originalEdges.value.smallest !== originalEdges.value.largest)
+const edgePresets = computed(() => {
+  const { largest } = originalEdges.value
+  const edges = [0.75, 0.5, 0.25].map((scale) => Math.min(edgeLimit, Math.floor(largest * scale)))
+  return [...new Set(edges)].filter((edge) => edge > 0 && edge < largest)
+})
+const activeEdge = computed(() => {
+  const choice = edgeChoice.value
+  return typeof choice === 'number' && !edgePresets.value.includes(choice) ? 'original' : choice
+})
+const originalTooLarge = computed(() => options.value.Format === 'jpeg' &&
+  activeEdge.value === 'original' && originalEdges.value.largest > edgeLimit)
 
 function open(img: Video) {
   previewFailed.value = false
@@ -26,10 +53,15 @@ async function refresh() {
   pull.value = false
 }
 async function start() {
-  if (!chosen.value.length || s.busy) return
+  if (!chosen.value.length || s.busy || originalTooLarge.value) return
+  const choice = activeEdge.value
+  const edge = choice === 'original' ? 0 : choice === 'manual' ? manualEdge.value : choice
+  if (typeof edge !== 'number' || !Number.isInteger(edge) || edge < 0 || edge > edgeLimit ||
+    (choice === 'manual' && edge === 0)) return
   const ids = new Set(chosen.value.map((v) => v.ID))
   const existing = new Set(s.jobs.map((j) => j.ID))
-  if (await s.post('images/jobs', { IDs: [...ids], Image: options.value }, '已提交图片压缩')) {
+  const image: ImageOptions = { ...options.value, MaxEdge: edge }
+  if (await s.post('images/jobs', { IDs: [...ids], Image: image }, '已提交图片压缩')) {
     edit.value = false
     selected.clear()
     s.showSubmittedTasks((j) => !!j.Image && !existing.has(j.ID) && ids.has(j.Source.ID))
@@ -90,9 +122,30 @@ async function start() {
         <option value="png">PNG</option>
       </select></label>
       <label v-if="options.Format === 'jpeg'" class="row">画质 (1–100)<input v-model.number="options.Quality" type="number" min="1" max="100" required /></label>
-      <label class="row">最长边 (像素)<input v-model.number="options.MaxEdge" type="number" min="0" max="65500" required /></label>
-      <p>最长边填 0 保留原尺寸。{{ options.Format === 'png' ? 'PNG 保留透明区域。' : 'JPEG 中的透明区域会填白。' }}</p>
-      <button class="primary w-full mt-3" :disabled="s.busy || !chosen.length">开始压缩 {{ chosen.length }} 张图片</button>
+      <fieldset v-if="chosen.length" class="image-edge-options">
+        <legend>输出最长边</legend>
+        <p class="image-edge-source">
+          原图最长边 <strong><template v-if="mixedSizes">{{ pixels.format(originalEdges.smallest) }}–</template>{{ pixels.format(originalEdges.largest) }} 像素</strong>
+        </p>
+        <div class="image-edge-choices">
+          <button type="button" class="secondary" :aria-pressed="activeEdge === 'original'" @click="edgeChoice = 'original'">
+            保留原尺寸
+          </button>
+          <button v-for="edge in edgePresets" :key="edge" type="button" class="secondary"
+            :aria-pressed="activeEdge === edge" @click="edgeChoice = edge">{{ pixels.format(edge) }} px</button>
+          <button type="button" class="secondary" :aria-pressed="activeEdge === 'manual'" @click="edgeChoice = 'manual'">
+            手动指定
+          </button>
+        </div>
+        <label v-if="activeEdge === 'manual'" class="row">
+          自定义最长边 (像素)
+          <input v-model.number="manualEdge" type="number" inputmode="numeric" min="1" :max="edgeLimit" placeholder="输入像素" required />
+        </label>
+        <p v-if="mixedSizes" class="mt-2">候选值按本批最大原图计算，小于所选上限的图片保留原尺寸。</p>
+        <p v-if="originalTooLarge" class="warn">JPEG 的最长边上限为 {{ pixels.format(edgeLimit) }} 像素，请设置最长边或选择 PNG。</p>
+      </fieldset>
+      <p class="mt-2">{{ options.Format === 'png' ? 'PNG 保留透明区域。' : 'JPEG 中的透明区域会填白。' }}</p>
+      <button class="primary w-full mt-3" :disabled="s.busy || !chosen.length || originalTooLarge">开始压缩 {{ chosen.length }} 张图片</button>
     </form>
   </Popup>
   <Popup :show="!!preview" position="bottom" round closeable @close="preview = undefined">
