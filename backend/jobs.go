@@ -252,9 +252,6 @@ func (a *App) process(ctx context.Context, j Job, h Hardware, threads int) (Vide
 			}
 		}
 	}()
-	if j.Image != nil {
-		return a.processImage(ctx, j, threads)
-	}
 	sourceHash, e := checksumContext(ctx, j.Source.Path)
 	if e != nil {
 		return empty, "", e
@@ -262,6 +259,9 @@ func (a *App) process(ctx context.Context, j Job, h Hardware, threads int) (Vide
 	a.Lock()
 	a.jobs[j.ID].SourceHash = sourceHash
 	a.Unlock()
+	if j.Image != nil {
+		return a.processImage(ctx, j, threads)
+	}
 	encoders := []string{}
 	if j.Options.Device == "auto" {
 		encoders = append(encoders, h.choices(j.Options.Codec)...)

@@ -49,6 +49,9 @@ function statusLabel(job: Job) {
 function hasBackup(job: Job) {
   return !!job.Backup && !job.PermanentDeletion && ['replaced', 'source-deleted'].includes(job.Status)
 }
+function originalLabel(job: Job) {
+  return job.Image ? '原图' : '原片'
+}
 async function act(j: Job, action: string) {
   if (action === 'cancel' && !(await ask('取消任务？', j.Source.Name, '取消任务'))) return
   if (
@@ -70,8 +73,8 @@ async function act(j: Job, action: string) {
     ))
   )
     return
-  if (action === 'restore' && !(await ask('恢复原片？', '将用备份恢复 ' + j.Source.Path, '恢复'))) return
-  const feedback = action === 'clean-backup' ? '已清理原片备份' : ''
+  if (action === 'restore' && !(await ask('恢复' + originalLabel(j) + '？', '将用备份恢复 ' + j.Source.Path, '恢复'))) return
+  const feedback = action === 'clean-backup' ? '已清理' + originalLabel(j) + '备份' : ''
   if ((await s.post('job/' + j.ID + '/' + action, { Confirm: true }, feedback)) && action === 'restore') {
     s.showSubmittedTasks((task) => task.ID === j.ID)
   }
@@ -132,10 +135,10 @@ async function act(j: Job, action: string) {
     <p v-if="j.Status === 'replaced' || j.Status === 'source-deleted'" class="path">
       <template v-if="j.SourceDeletion">{{ j.Source.Path }}</template>
       <template v-else>{{ j.FinalPath }} · {{ size(j.Result.Size) }}</template><br />{{
-        j.PermanentDeletion || j.DiscardOriginal ? '原片已永久删除，无法恢复' :
+        j.PermanentDeletion || j.DiscardOriginal ? originalLabel(j) + '已永久删除，无法恢复' :
           j.Backup ? '备份保留至 ' + new Date(j.Expires * 1000).toLocaleDateString() : '备份已清理'
       }}
-      <template v-if="j.Backup"><br />原片备份 {{ j.Backup }}</template>
+      <template v-if="j.Backup"><br />{{ originalLabel(j) }}备份 {{ j.Backup }}</template>
     </p>
     <p class="path" v-if="j.Status === 'archived'">{{ j.Result.Path }}</p>
     <details v-if="j.Log">
@@ -162,7 +165,7 @@ async function act(j: Job, action: string) {
         :disabled="s.busy || s.state?.readonly"
         @click="act(j, 'restore')"
       >
-        恢复原片
+        恢复{{ originalLabel(j) }}
       </button>
     </div>
   </article>

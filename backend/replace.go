@@ -174,11 +174,22 @@ func (a *App) prepare(j *Job, action string) error {
 			return errors.New("文件已变更，禁止替换")
 		}
 		dest := j.Source.Path
-		if !strings.EqualFold(filepath.Ext(dest), "."+j.Options.Format) {
-			dest = strings.TrimSuffix(dest, filepath.Ext(dest)) + "." + j.Options.Format
+		sourceExt, resultExt := filepath.Ext(dest), "."+j.Options.Format
+		if j.Image != nil {
+			resultExt = filepath.Ext(j.Result.Path)
+			format := imageFormat(strings.ToLower(resultExt))
+			if format != "jpeg" && format != "png" && format != "webp" {
+				return errors.New("无法识别压缩图片的输出格式")
+			}
+			if imageFormat(strings.ToLower(sourceExt)) == format {
+				resultExt = sourceExt
+			}
 		}
-		if dest != j.Source.Path && exists(dest) {
-			return errors.New("目标路径已有其他文件，无法替换")
+		if !strings.EqualFold(sourceExt, resultExt) {
+			dest = strings.TrimSuffix(dest, sourceExt) + resultExt
+			if exists(dest) {
+				return errors.New("目标路径已有其他文件，无法替换")
+			}
 		}
 		if n := free(dir); n >= 0 && n < j.Result.Size {
 			return errors.New("源目录空间不足，无法安全复制")
@@ -256,6 +267,11 @@ func (a *App) install(j Job) error {
 		return fmt.Errorf("无法读取原片权限：%w", e)
 	}
 	sourceSum, e := checksumOpen(context.Background(), source)
+	// Older image jobs only recorded the source version. Establish the checksum
+	// while that version is still present, before staging the replacement.
+	if e == nil && j.Image != nil && j.SourceHash == "" && identity(j.Source.Path, info) == j.Source.ID {
+		j.SourceHash = sourceSum
+	}
 	if e != nil || sourceSum != j.SourceHash {
 		return errors.New("原片内容已变更，已取消替换")
 	}
@@ -291,6 +307,7 @@ func (a *App) install(j Job) error {
 	// distinguish a completed rename from an unrelated file at the same path.
 	a.Lock()
 	p := a.jobs[j.ID]
+	p.SourceHash = j.SourceHash
 	p.FinalID = identity(j.FinalPath, tmp)
 	p.BackupID = j.BackupID
 	if j.DiscardOriginal {

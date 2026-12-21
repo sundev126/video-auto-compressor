@@ -21,12 +21,11 @@ const allSelected = computed(() => s.review.length > 0 && chosen.value.length ==
 const batchOpen = ref(false)
 const batchErrors = ref<{ id: string; name: string; reason: string }[]>([])
 const batchActions = computed(() => [
-  { code: 'replace', name: '替换源文件', description: '替换成片并保留原片备份。', replacement: true },
-  { code: 'replace-permanently', name: '替换并删除源文件', description: '替换成功后将永久删除原片，无法通过 VAC 恢复。', replacement: true, color: '#b42318' },
+  { code: 'replace', name: '替换源文件', description: '使用压缩结果替换，并保留源文件备份。更换格式时扩展名随结果变更。', replacement: true },
+  { code: 'replace-permanently', name: '替换并删除源文件', description: '更换格式时扩展名随结果变更。替换成功后将永久删除源文件，无法通过 VAC 恢复。', replacement: true, color: '#b42318' },
   { code: 'dismiss', name: '保留压缩结果', description: '保留输出文件，原文件可重新压缩。' },
   { code: 'delete', name: '删除压缩结果', description: '永久删除这些输出文件，保留原文件。', color: '#b42318' },
-].filter((action) => !action.replacement || !chosen.value.some((job) => job.Image))
-  .map((action) => ({ ...action, disabled: s.busy || (action.replacement && !!s.state?.readonly) })))
+].map((action) => ({ ...action, disabled: s.busy || (action.replacement && !!s.state?.readonly) })))
 const comparison = computed(() => {
   const j = item.value
   if (!j) return []
@@ -53,7 +52,7 @@ async function submitBatch(_: ActionSheetAction, index: number) {
   const jobs = chosen.value
   if (!action || action.disabled || !jobs.length) return
   const larger = action.replacement ? jobs.filter((job) => job.Result.Size > job.Source.Size).length : 0
-  if (larger && !(await ask('有成片比原片大', larger + ' 个成片比原片大，仍要替换这些原片吗？', '仍然继续'))) return
+  if (larger && !(await ask('有文件变大了', larger + ' 个压缩结果比源文件大，仍要替换吗？', '仍然继续'))) return
   if (!(await ask('批量' + action.name + '？', '将对已选的 ' + jobs.length + ' 个文件执行操作。' +
     action.description, '确认' + action.name, action.color))) return
   await s.post<{ accepted: string[]; rejected: Record<string, string> }>(
@@ -103,17 +102,21 @@ async function replace(j: Job, discardOriginal = false) {
     ))
   )
     return
-  const message = '将替换 ' + j.Source.Path + '，扩展名为 .' + j.Options.Format + '。'
+  const original = j.Image ? '原图' : '原片'
+  const resultExtension = j.Result.Name.slice(j.Result.Name.lastIndexOf('.'))
+  const extensionNote = !j.Image || j.Source.Codec !== j.Result.Codec
+    ? '，扩展名为 ' + resultExtension : ''
+  const message = '将替换 ' + j.Source.Path + extensionNote + '。'
   const confirmed = discardOriginal
     ? await ask(
         '替换并删除源文件？',
-        message + '替换成功后将永久删除原片，无法通过 VAC 恢复。',
+        message + '替换成功后将永久删除' + original + '，无法通过 VAC 恢复。',
         '确认替换并删除',
         '#b42318',
       )
     : await ask(
-        '确认已检查画面和声音？',
-        message + '原片备份保存到 ' +
+        j.Image ? '确认已检查压缩图片？' : '确认已检查画面和声音？',
+        message + original + '备份保存到 ' +
         s.state!.out +
         '/.vac-backup，保留 ' +
         s.state!.config.BackupDays +
@@ -243,11 +246,10 @@ async function remove(j: Job) {
         <button class="link" @click="dismiss(item)">保留结果并返回</button
         ><button class="link error" @click="remove(item)">删除压缩结果</button>
       </div>
-      <button v-if="!item.Image" class="primary w-full" :disabled="s.busy || s.state!.readonly" @click="replace(item)">
+      <button class="primary w-full" :disabled="s.busy || s.state!.readonly" @click="replace(item)">
         {{ s.state!.readonly ? '源目录只读' : '替换源文件' }}
       </button>
       <button
-        v-if="!item.Image"
         type="button"
         class="link error w-full mt-2"
         :disabled="s.busy || s.state!.readonly"

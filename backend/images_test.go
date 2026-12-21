@@ -113,6 +113,11 @@ func TestImageCompression(t *testing.T) {
 		job.Result.Path != filepath.Join(a.out, "photos", "透明 (1).png") || !previous.valid(a.out) {
 		t.Fatal("unexpected image result", job.Status, job.Result, job.Log)
 	}
+	originalHash, err := checksum(path)
+	must(t, err)
+	if job.SourceHash != originalHash {
+		t.Fatal("missing original image checksum")
+	}
 	result := request(http.MethodGet, "/api/media/"+job.ID+"/result?download=1", nil, http.StatusOK)
 	if result.Header().Get("Content-Type") != "image/png" || result.Header().Get("Content-Disposition") == "" {
 		t.Fatal(result.Header())
@@ -125,7 +130,7 @@ func TestImageCompression(t *testing.T) {
 		t.Fatal("alpha was not preserved", transparent, translucent)
 	}
 	request(http.MethodGet, "/api/media/"+source.ID+"/thumb", nil, http.StatusOK)
-	request(http.MethodPost, "/api/job/"+job.ID+"/replace", map[string]bool{"Confirm": true, "AllowLarger": true}, http.StatusBadRequest)
+	request(http.MethodPost, "/api/job/"+job.ID+"/replace", map[string]bool{"AllowLarger": true}, http.StatusBadRequest)
 	request(http.MethodPost, "/api/jobs/review", map[string]any{
 		"IDs": []string{job.ID}, "Action": "delete", "Confirm": true,
 	}, http.StatusOK)

@@ -15,9 +15,6 @@ func (a *App) applyReviewAction(j *Job, action string, allowLarger bool) error {
 	}
 	switch action {
 	case "replace", "replace-permanently":
-		if j.Image != nil {
-			return errors.New("图片压缩仅支持保留或删除输出副本")
-		}
 		if !allowLarger && j.Result.Size > j.Source.Size {
 			return errors.New("输出比原片更大，需额外确认")
 		}
