@@ -29,8 +29,8 @@ const search = ref(''),
   detail = ref<Video>(),
   preview = ref<Video>(),
   pull = ref(false)
-const { list, lastSummary: summary, loading, error, retry, goTo, selected, chosen, choosingAll,
-  toggle, toggleAll, allSelected } = useMediaLibrary('videos', computed(() => ({
+const { list, lastSummary: summary, loading, error, retry, goTo, selected, chosen,
+  toggle, togglePage, pageSelected } = useMediaLibrary('videos', computed(() => ({
   q: search.value, sort: sorting.value, codec: codec.value, folder: folder.value, ignored: ignored.value,
 })))
 function select(v: Video) {
@@ -116,8 +116,8 @@ async function permanentlyDeleteVideo(video: Video) {
       <h3>
         {{ ignored ? '已忽略' : '视频文件' }} <small v-if="list">{{ list.total }}</small>
       </h3>
-      <button v-if="list?.total && !ignored" class="link" :disabled="loading || choosingAll" @click="toggleAll">
-        {{ choosingAll ? '正在选择…' : allSelected ? '取消全选' : '全选' }}</button
+      <button v-if="list?.items.length && !ignored" type="button" class="link" :disabled="loading" @click="togglePage">
+        {{ pageSelected ? '取消本页全选' : '全选本页' }}</button
       ><button v-if="ignored" class="link" @click="ignored = false">返回列表</button>
     </div>
     <p v-if="!list && loading" role="status">正在加载视频…</p>

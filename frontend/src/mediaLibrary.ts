@@ -1,5 +1,4 @@
-import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue'
-import { showToast } from 'vant'
+import { computed, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue'
 import { request, useStore, type Video } from './store'
 
 interface Filters {
@@ -64,47 +63,22 @@ export function useMediaLibrary(kind: 'videos' | 'images', filters: Readonly<Ref
   }, { immediate: true })
 
   const selected = shallowReactive(new Map<string, Video>())
-  const choosingAll = ref(false)
   const chosen = computed(() => [...selected.values()])
-  const matching = computed(() => {
-    const { q, codec, folder, ignored } = filters.value
-    if (ignored) return []
-    const search = q.trim().toLowerCase()
-    const prefix = folder?.replace(/\/+$/, '') + '/'
-    return chosen.value.filter((v) => (!search || v.Path.toLowerCase().includes(search)) &&
-      (!codec || v.Codec === codec) && (!folder || v.Path.startsWith(prefix)))
+  const pageSelected = computed(() => {
+    const items = list.value?.items
+    return !!items?.length && items.every((file) => selected.has(file.ID))
   })
-  const allSelected = computed(() => !!list.value?.total && list.value.total === matching.value.length)
-  let allRequest: AbortController | undefined
-  watch(query, () => allRequest?.abort())
-  onScopeDispose(() => allRequest?.abort())
 
   function toggle(file: Video) {
     if (selected.has(file.ID)) selected.delete(file.ID)
     else selected.set(file.ID, file)
   }
-  async function toggleAll() {
-    if (!list.value?.total || choosingAll.value || loading.value) return
-    if (allSelected.value) {
-      if (kind === 'videos') selected.clear()
-      else for (const file of matching.value) selected.delete(file.ID)
-      return
-    }
-    const key = query.value
-    const controller = new AbortController()
-    allRequest = controller
-    choosingAll.value = true
-    try {
-      const { items }: { items: Video[] } = list.value.items.length === list.value.total
-        ? list.value
-        : await request(path + '?' + key + '&all=1', undefined, controller.signal)
-      if (controller.signal.aborted || key !== query.value) return
-      if (kind === 'videos') selected.clear()
-      for (const file of items) selected.set(file.ID, file)
-    } catch (e) {
-      if (!controller.signal.aborted) showToast((e as Error).message)
-    } finally {
-      choosingAll.value = false
+  function togglePage() {
+    if (loading.value || !list.value) return
+    const deselect = pageSelected.value
+    for (const file of list.value.items) {
+      if (deselect) selected.delete(file.ID)
+      else selected.set(file.ID, file)
     }
   }
 
@@ -129,5 +103,5 @@ export function useMediaLibrary(kind: 'videos' | 'images', filters: Readonly<Ref
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
   return { list, lastSummary: computed(() => result.value?.summary), loading, error, retry, goTo,
-    selected, chosen, choosingAll, toggle, toggleAll, allSelected }
+    selected, chosen, toggle, togglePage, pageSelected }
 }

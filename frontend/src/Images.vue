@@ -14,8 +14,8 @@ const pull = ref(false)
 const preview = ref<Video>()
 const previewFailed = ref(false)
 const options = ref<Omit<ImageOptions, 'MaxEdge'>>({ Format: 'jpeg', Quality: 85 })
-const { list, loading, error, retry, goTo, selected, chosen, choosingAll, toggle, toggleAll,
-  allSelected } = useMediaLibrary('images', computed(() => ({ q: search.value })))
+const { list, loading, error, retry, goTo, selected, chosen, toggle, togglePage, pageSelected } =
+  useMediaLibrary('images', computed(() => ({ q: search.value })))
 
 const edgeLimit = 65500
 const edgeChoice = ref<'original' | 'manual' | number>('original')
@@ -77,7 +77,9 @@ async function start() {
     </div>
     <div class="row">
       <h3>图片文件 <small v-if="list">{{ list.total }}</small></h3>
-      <button v-if="list?.total" class="link" :disabled="loading || choosingAll" @click="toggleAll">{{ choosingAll ? '正在选择…' : allSelected ? '取消全选' : '全选' }}</button>
+      <button v-if="list?.items.length" type="button" class="link" :disabled="loading" @click="togglePage">
+        {{ pageSelected ? '取消本页全选' : '全选本页' }}
+      </button>
     </div>
     <p v-if="!list && loading" role="status">正在加载图片…</p>
     <div v-if="error" class="row warn" role="alert">{{ error }}<button class="link" @click="retry++">重试</button></div>

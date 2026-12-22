@@ -17,7 +17,8 @@ const url = computed(() => '/api/media/' + current.value + '/' + kind.value)
 let listScrollTop = 0
 const selected = ref(new Set<string>())
 const chosen = computed(() => s.review.filter((job) => selected.value.has(job.ID)))
-const allSelected = computed(() => s.review.length > 0 && chosen.value.length === s.review.length)
+const pageSelected = computed(() => visible.value.length > 0 &&
+  visible.value.every((job) => selected.value.has(job.ID)))
 const batchOpen = ref(false)
 const batchErrors = ref<{ id: string; name: string; reason: string }[]>([])
 const batchActions = computed(() => [
@@ -44,8 +45,12 @@ function toggleSelected(id: string) {
   if (selected.value.has(id)) selected.value.delete(id)
   else selected.value.add(id)
 }
-function toggleAll() {
-  selected.value = new Set(allSelected.value ? [] : s.review.map((job) => job.ID))
+function togglePage() {
+  const deselect = pageSelected.value
+  for (const job of visible.value) {
+    if (deselect) selected.value.delete(job.ID)
+    else selected.value.add(job.ID)
+  }
 }
 async function submitBatch(_: ActionSheetAction, index: number) {
   const action = batchActions.value[index]
@@ -168,9 +173,9 @@ async function remove(j: Job) {
     <p>压缩并校验完成后，结果会显示在这里。</p>
     <button class="secondary" @click="s.navigate(1)">查看任务</button>
   </div>
-  <div v-if="s.review.length" class="flex justify-end">
-    <button type="button" class="link" :disabled="s.busy" @click="toggleAll">
-      {{ allSelected ? '取消全选' : '全选' }}
+  <div v-if="visible.length" class="flex justify-end">
+    <button type="button" class="link" :disabled="s.busy" @click="togglePage">
+      {{ pageSelected ? '取消本页全选' : '全选本页' }}
     </button>
   </div>
   <details v-if="batchErrors.length" class="card blockcard">

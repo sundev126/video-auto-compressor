@@ -53,11 +53,15 @@ function hasBackup(job: Job) {
 function hasOutputCopy(job: Job) {
   return job.Status === 'replaced' && !job.OutputRemoved
 }
+function canSelect(job: Job) {
+  return hasBackup(job) || hasOutputCopy(job)
+}
 
 const checked = ref(new Set<string>())
-const selectable = computed(() => completed.value.filter((job) => hasBackup(job) || hasOutputCopy(job)))
-const chosen = computed(() => selectable.value.filter((job) => checked.value.has(job.ID)))
-const allChecked = computed(() => selectable.value.length > 0 && chosen.value.length === selectable.value.length)
+const chosen = computed(() => completed.value.filter((job) => checked.value.has(job.ID) && canSelect(job)))
+const selectableOnPage = computed(() => visible.value.filter(canSelect))
+const pageChecked = computed(() => selectableOnPage.value.length > 0 &&
+  selectableOnPage.value.every((job) => checked.value.has(job.ID)))
 const batchOpen = ref(false)
 const batchErrors = ref<{ id: string; name: string; reason: string }[]>([])
 const batchActions = computed(() => [
@@ -74,8 +78,12 @@ function toggle(id: string) {
   if (checked.value.has(id)) checked.value.delete(id)
   else checked.value.add(id)
 }
-function toggleAll() {
-  checked.value = new Set(allChecked.value ? [] : selectable.value.map((job) => job.ID))
+function togglePage() {
+  const deselect = pageChecked.value
+  for (const job of selectableOnPage.value) {
+    if (deselect) checked.value.delete(job.ID)
+    else checked.value.add(job.ID)
+  }
 }
 async function submitBatch(_: ActionSheetAction, index: number) {
   const action = batchActions.value[index]
@@ -159,9 +167,9 @@ async function act(j: Job, action: string) {
     <button class="secondary" @click="s.navigate(0)">前往视频库</button>
   </div>
   <template v-if="s.taskTab === 'completed'">
-    <div v-if="selectable.length" class="flex justify-end">
-      <button type="button" class="link" :disabled="s.busy" @click="toggleAll">
-        {{ allChecked ? '取消全选' : '全选' }}
+    <div v-if="selectableOnPage.length" class="flex justify-end">
+      <button type="button" class="link" :disabled="s.busy" @click="togglePage">
+        {{ pageChecked ? '取消本页全选' : '全选本页' }}
       </button>
     </div>
     <details v-if="batchErrors.length" class="card blockcard">
@@ -171,7 +179,7 @@ async function act(j: Job, action: string) {
   </template>
   <article v-for="j in visible" :key="j.ID" class="card blockcard">
     <div class="flex justify-between gap-2 items-start">
-      <label v-if="s.taskTab === 'completed' && (hasBackup(j) || hasOutputCopy(j))" class="grid h-11 w-11 shrink-0 place-items-center">
+      <label v-if="s.taskTab === 'completed' && canSelect(j)" class="grid h-11 w-11 shrink-0 place-items-center">
         <input type="checkbox" class="size-5 accent-blue-600" :aria-label="'选择 ' + j.Source.Name"
           :checked="checked.has(j.ID)" :disabled="s.busy" @change="toggle(j.ID)" />
       </label>
