@@ -417,38 +417,19 @@ func (a *App) action(c *gin.Context) {
 		a.notify()
 		c.Status(204)
 		return
-	case "clean":
-		if !req.Confirm || j.Status != "replaced" || !matches(a.media, j.FinalPath, j.FinalID) || !j.Result.valid(a.out) || j.OutputRemoved {
-			fail(c, "文件已变更或未确认")
-			return
-		}
-		if e := os.Remove(j.Result.Path); e != nil {
-			fail(c, e)
-			return
-		}
-		j.OutputRemoved = true
-	case "clean-backup":
-		if !req.Confirm {
-			fail(c, "请确认清理原片备份")
-			return
-		}
-		if e := a.cleanBackup(j); e != nil {
-			fail(c, e)
-			return
-		}
-		c.Status(204)
-		return
-	case "restore":
+	case "clean", "clean-backup", "restore":
 		if !req.Confirm {
 			fail(c, "请确认操作")
 			return
 		}
-		if e := a.prepare(j, action); e != nil {
+		if e := a.applyCompletedAction(j, action); e != nil {
 			fail(c, e)
 			return
 		}
 		a.notify()
-		go a.swap(*j, true)
+		if action == "restore" {
+			go a.swap(*j, true)
+		}
 		c.Status(204)
 		return
 	default:
